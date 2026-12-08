@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from google.api_core.exceptions import GoogleAPICallError
@@ -22,6 +22,10 @@ def recent_turns(resume, count=18):
     return [snapshot.to_dict() for snapshot in query.stream()]
 
 
+async def submitted_target_fields(request: Request):
+    return {"company", "jd"}.intersection(await request.form())
+
+
 def create_app(db=None, coach=None):
     if db is None:
         db = firestore.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT", "demo-careerflow"))
@@ -34,13 +38,16 @@ def create_app(db=None, coach=None):
 
     @app.exception_handler(StarletteHTTPException)
     def show_error(request, error):
-        return render(request, error.status_code, error=error.detail,
-                      back=request.url.path.split("/proposals/")[0].removesuffix("/preview"))
+        path = request.url.path
+        back = path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
+        if error.status_code == 404 and back == path and not request.url.query:
+            back = "/"
+        return render(request, error.status_code, error=error.detail, back=back)
 
     @app.exception_handler(GoogleAPICallError)
     def database_error(request, _error):
         return render(request, 503, error="Storage is unavailable. Retry when it reconnects.",
-                      back=request.url.path.removesuffix("/apply").removesuffix("/preview"))
+                      back=request.url.path.removesuffix("/apply").removesuffix("/preview").removesuffix("/chat"))
 
     @app.get("/")
     def home(request: Request):
@@ -103,7 +110,7 @@ def create_app(db=None, coach=None):
     @app.post("/resumes/{resume_id}/chat")
     def chat(resume_id: UUID, message: str = Form(max_length=15000), company: str | None = Form(None, max_length=100),
              jd: str | None = Form(None, max_length=12000), section: str = Form("", max_length=12),
-             confirmed: str = Form("", max_length=500)):
+             confirmed: str = Form("", max_length=500), target_fields: set[str] = Depends(submitted_target_fields)):
         resume = db.collection("resumes").document(resume_id.hex)
         message, confirmed = message.strip(), confirmed.strip()
         if not message:
@@ -114,8 +121,10 @@ def create_app(db=None, coach=None):
         if jd is not None and len(jd) > 12000:
             raise HTTPException(422, "Keep the job description under 12,000 characters.")
         inferred_company = target_company(message)
-        company = inferred_company or (company.strip() if company is not None else None)
-        state = update_job(db.transaction(), resume, company, jd.strip() if jd is not None else None)
+        # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
+        company = inferred_company or ((company or "").strip() if "company" in target_fields else None)
+        jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
+        state = update_job(db.transaction(), resume, company, jd)
         base, revision = state["active"], state.get("job_revision", 0)
         sections = read(resume_version(resume, base))["sections"]
         baseline = read(resume_version(resume, 1))["sections"]
@@ -143,18 +152,23 @@ def create_app(db=None, coach=None):
             confirmed = message
         if confirmed and selected is None:
             raise HTTPException(422, "Choose the section this confirmed fact belongs to.")
-        facts = [turn["confirmed"] for turn in turns
-                 if turn.get("confirmed") and turn.get("section") == selected and selected is not None]
-        match_facts = [turn["confirmed"] for turn in turns if turn.get("confirmed")]
+        section_facts = {}
+        match_facts = []
+        for turn in turns:
+            if turn.get("confirmed"):
+                section_facts.setdefault(turn.get("section"), []).append(turn["confirmed"])
+                match_facts.append(turn["confirmed"])
         request_text = message
         if confirmed:
-            facts.insert(0, confirmed)
+            section_facts.setdefault(selected, []).insert(0, confirmed)
             match_facts.insert(0, confirmed)
             if reply_to_question:
                 request_text = "Use the confirmed fact in the requested edit" + (" and check the JD" if state.get("jd") else "")
         result, metrics = coach.respond(request_text, state.get("company", ""), state.get("jd", ""),
-                                        selected, sections, baseline, facts[:8], previous, match_facts[:12],
+                                        selected, sections, baseline, section_facts, previous, match_facts[:12],
                                         confirmed)
+        if result.section is not None:
+            selected = result.section
         data = {
             "message": message, "answer": result.answer, "agents": result.agents,
             "sources": result.sources, "matches": result.matches, "score": result.score,
@@ -176,7 +190,7 @@ def create_app(db=None, coach=None):
                     "base": base, "job_revision": revision, "section": selected,
                     "title": sections[selected]["title"], "before": before, "after": after,
                     "reason": result.draft.reason, "source": result.draft.source,
-                    "confirmed_facts": facts[:8], "focus": result.focus,
+                    "confirmed_facts": section_facts.get(selected, [])[:8], "focus": result.focus,
                 })
         batch.create(resume.collection("turns").document(), data)
         batch.commit()

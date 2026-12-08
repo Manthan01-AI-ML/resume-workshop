@@ -40,6 +40,7 @@ class Turn:
     draft: Draft | None = None
     focus: int = 0
     needs_fact: bool = False
+    section: int | None = None
 
 
 def words(text):
@@ -242,7 +243,7 @@ class ResumeCoach:
         self.embed = embed
         self.search = search
 
-    def respond(self, message, company, jd, section, current, original, facts, previous, match_facts=None,
+    def respond(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
                 new_fact=""):
         started = monotonic()
         metrics = {"model_calls": 0}
@@ -263,7 +264,7 @@ class ResumeCoach:
         if wants_match and jd:
             agents.append("Job Description Matching")
             try:
-                rows, result.score = match_jd(jd, original, match_facts if match_facts is not None else facts, self.embed)
+                rows, result.score = match_jd(jd, original, match_facts, self.embed)
                 matches.extend(rows)
             except (OSError, ValueError, RuntimeError):
                 result.answer = "Resume evidence retrieval is temporarily unavailable. "
@@ -286,6 +287,8 @@ class ResumeCoach:
                 result.answer += "Which section should I edit? Choose a section or name it in your message."
             else:
                 agents.append("Section Enhancement")
+                result.section = section
+                facts = section_facts.get(section, [])[:8]
                 using_preview = bool(previous and previous["section"] == section)
                 here = previous["after"] if using_preview else current[section]["text"]
                 lines = here.splitlines()

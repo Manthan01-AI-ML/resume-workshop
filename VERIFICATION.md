@@ -2,7 +2,16 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-Final re-test: **17 automated checks passed** against the local Firestore emulator and **two fresh browser workflows passed**. The browser runs used the real local model and company connector. Tests with exact output assertions inject controlled specialist responses.
+Latest Desktop audit: **25 automated checks passed** against the local Firestore emulator. Two fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
+
+## Desktop audit fixes
+
+| Reproduced failure | Observed after fixing |
+|---|---|
+| The assistant said a draft was ready, but no proposal existed when matching selected the section implicitly. | The implicit Experience edit created a review link in the live browser. |
+| Clearing a saved company and JD kept the previous score. | Clearing the fields removed active context, labeled the earlier score as historical, and made the earlier proposal stale. Requests that omit both fields still retain saved context. |
+| Error recovery linked to a missing resume or a POST-only chat route. | A missing resume returned to Upload, and chat validation or simulated storage errors returned to the resume. An Apply storage error preserved the preview and Version 1. |
+| The optional Tavily adapter and model timeout needed controlled coverage. | A mocked Tavily response verified company/role-only query construction and HTTP(S) source filtering. A simulated model timeout left Version 1 intact with no proposal. A live Tavily account was not used. |
 
 ## Assignment requirements
 

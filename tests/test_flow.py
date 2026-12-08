@@ -1,6 +1,7 @@
 from io import BytesIO
 import os
 import re
+from uuid import uuid4
 
 from docx import Document
 from fastapi.testclient import TestClient
@@ -267,3 +268,107 @@ def test_missing_context_returns_a_specific_question(browser, message, expected)
     page = browser.get(path).text
     assert expected in page
     assert "Review proposal" not in page
+
+
+def test_matching_can_select_the_edit_section():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        return schema(after="Contributed to a FastAPI rollout.", reason="Highlights matching work.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    reply = client.post(f"{path}/chat", data={"message": "Match this JD and rewrite the strongest bullet.", "jd": "FastAPI"})
+    assert reply.status_code == 303
+    page = client.get(path).text
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)"', page)
+    assert proposal, "The assistant chose Experience but did not persist a proposal."
+    assert "Contributed to a FastAPI rollout." in client.get(proposal[1]).text
+
+
+def test_clear_job_fields_but_keep_context_when_omitted():
+    from agents import ResumeCoach
+
+    coach = ResumeCoach(embed=lambda texts: [[1.0] for _ in texts])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    prompt = {"message": "How well does my resume match this JD?"}
+    assert client.post(f"{path}/chat", data={**prompt, "jd": "FastAPI", "company": "Stripe"}).status_code == 303
+    assert client.post(f"{path}/chat", data=prompt).status_code == 303
+    assert client.get(path).text.count("100% JD evidence coverage") == 2
+    assert client.post(f"{path}/chat", data={**prompt, "jd": "", "company": ""}).status_code == 303
+    page = client.get(path).text
+    assert "Paste the job description" in page and "Previous context" in page
+    assert 'name="company" type="text" maxlength="100" value=""' in page
+
+
+@pytest.mark.parametrize("missing_resume", [True, False])
+def test_error_back_link_returns_to_working_page(browser, missing_resume):
+    if missing_resume:
+        response = browser.get(f"/resumes/{uuid4().hex}")
+        assert response.status_code == 404
+    else:
+        path = upload(browser)
+        response = browser.post(f"{path}/chat", data={"message": "   "})
+        assert response.status_code == 422
+    link = re.search(r'href="([^"]+)">Go back</a>', response.text)
+    assert link and browser.get(link[1]).status_code == 200
+
+
+@pytest.mark.parametrize("operation", ["chat", "apply"])
+def test_storage_outage_has_a_valid_retry_page(browser, monkeypatch, operation):
+    import app
+    from google.api_core.exceptions import ServiceUnavailable
+
+    def outage(*args):
+        raise ServiceUnavailable("Simulated storage outage")
+
+    path = upload(browser)
+    if operation == "chat":
+        monkeypatch.setattr(app, "update_job", outage)
+        response = browser.post(f"{path}/chat", data={"message": "Polish my experience"})
+    else:
+        proposal = preview(browser, path)
+        monkeypatch.setattr(app, "apply_proposal", outage)
+        response = browser.post(f"{proposal}/apply")
+    assert response.status_code == 503
+    link = re.search(r'href="([^"]+)">Go back</a>', response.text)
+    assert link and browser.get(link[1]).status_code == 200
+    assert "Version 1" in browser.get(path).text
+
+
+def test_model_timeout_keeps_current_resume():
+    import httpx
+    from agents import ResumeCoach
+
+    def model(*args, **kwargs):
+        raise httpx.ReadTimeout("Simulated model timeout")
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
+                        follow_redirects=False)
+    path = upload(client)
+    assert client.post(f"{path}/chat", data={"message": "Polish my experience"}).status_code == 303
+    page = client.get(path).text
+    assert "The language model could not produce a valid edit" in page
+    assert "Version 1" in page and "Review proposal" not in page
+
+
+def test_tavily_connector_limits_query_and_keeps_only_web_sources(monkeypatch):
+    import httpx
+    from agents import search_company
+
+    def search(url, *, headers, json, timeout):
+        assert url == "https://api.tavily.com/search"
+        assert headers["Authorization"] == "Bearer test-only"
+        assert json["query"] == '"Example audit company" careers values backend engineer'
+        assert timeout == 6
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"results": [
+            {"title": "Careers", "url": "https://example.com/careers", "content": "Hiring engineers."},
+            {"title": "Contact", "url": "mailto:jobs@example.com", "content": "Contact."},
+        ]})
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-only")
+    monkeypatch.setattr(httpx, "post", search)
+    sources = search_company("Example audit company", "backend engineer")
+    assert [source["url"] for source in sources] == ["https://example.com/careers"]
