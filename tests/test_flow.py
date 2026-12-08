@@ -599,3 +599,121 @@ def test_pending_company_accepts_a_new_intent_instead_of_a_company():
         assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
     assert "From your saved resume" in client.get(path).text
     assert calls == []
+
+
+def test_chat_resumes_jd_and_section_clarifications_then_reviews():
+    from agents import ResumeCoach
+
+    calls = []
+
+    def model(schema, task, **data):
+        calls.append(data["bullet"])
+        return schema(after="Helped roll out FastAPI.", reason="Keeps the contribution and makes it shorter.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    for message, expected in [
+        ("check job match", "Paste the job description"),
+        ("Required Qualifications\r\n- FastAPI\r\n- Kubernetes", "50% JD evidence coverage"),
+        ("what are the gaps?", "Review the evidence and gaps below."),
+        ("shorten it", "Which section should I edit?"),
+        ("experience", "Review the proposed update"),
+        ("why?", "Keeps the contribution and makes it shorter."),
+        ("apply it", "Open the preview and choose Apply edit"),
+    ]:
+        assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
+        assert expected in client.get(path).text
+    page = client.get(path).text
+    assert page.count("50% JD evidence coverage") == 2
+    assert "Version 2" not in page and calls == ["Supported a FastAPI rollout."]
+    proposal = re.findall(r'href="([^"\s]+/proposals/[^"\s]+)"', page)[-1]
+    assert client.post(f"{proposal}/apply").status_code == 303
+    assert "Version 2" in client.get(path).text
+
+
+def test_new_topic_clears_implicit_draft_and_pending_jd():
+    from agents import ResumeCoach
+
+    edits = []
+
+    def model(schema, task, **data):
+        edits.append(data["bullet"])
+        return schema(after="Helped roll out FastAPI.", reason="Concise wording.")
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
+                        follow_redirects=False)
+    path = upload(client)
+    for message in ("rewrite the experience section", "check job match", "tell me about myself", "apply it", "shorten it"):
+        assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
+    page = client.get(path).text
+    assert "From your saved resume" in page and "Which section should I edit?" in page
+    assert "Choose a draft from the conversation" in page
+    assert edits == ["Supported a FastAPI rollout."]
+    assert "Version 2" not in page
+
+
+@pytest.mark.parametrize(("message", "wants_rewrite"), [
+    ("Show my match score and rewrite the Experience bullet", True),
+    ("Check the match but don't edit my resume", False),
+    ("What is missing?", False),
+    ("How well do I match this JD?", False),
+])
+def test_match_only_and_combined_edits_have_distinct_routes(message, wants_rewrite):
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        return schema(after="Helped roll out FastAPI.", reason="It is shorter.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    sections = [{"title": "Experience", "text": "- Supported a FastAPI rollout."}]
+    result, metrics = coach.respond(message, "", "FastAPI\nKubernetes", None, sections, sections, {}, None, [])
+    assert result.score == 50
+    assert bool(result.draft) == wants_rewrite
+    assert metrics["model_calls"] == int(wants_rewrite)
+
+
+@pytest.mark.parametrize("reply", ["experience please", "the experience section", "Experience!"])
+def test_short_section_label_resumes_pending_edit(reply):
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        return schema(after="Helped roll out FastAPI.", reason="It is shorter.")
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
+                        follow_redirects=False)
+    path = upload(client)
+    assert client.post(f"{path}/chat", data={"message": "shorten it"}).status_code == 303
+    assert client.post(f"{path}/chat", data={"message": reply}).status_code == 303
+    assert "Review proposal" in client.get(path).text
+
+
+def test_short_refinement_uses_latest_draft_but_asks_without_one():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        assert data["bullet"] == "Helped roll out FastAPI."
+        return schema(after="Helped launch FastAPI.", reason="It is shorter.")
+
+    coach = ResumeCoach(model=model)
+    sections = [{"title": "Experience", "text": "Supported a FastAPI rollout."}]
+    draft = {"section": 0, "after": "Helped roll out FastAPI.", "focus": 0}
+    without, _ = coach.respond("shorter", "", "", None, sections, sections, {}, None, [])
+    assert without.clarification == "section"
+    with_draft, _ = coach.respond("shorter", "", "", None, sections, sections, {}, draft, [])
+    assert with_draft.draft.after == "Helped launch FastAPI."
+
+
+@pytest.mark.parametrize("paste", ["JD: FastAPI\nKubernetes", "Required Qualifications\n- FastAPI\n- Kubernetes"])
+def test_standalone_jd_paste_is_analysis_only(paste):
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("A pasted JD is data, not an edit request.")
+
+    coach = ResumeCoach(model=unexpected_model, embed=lambda texts: [[1.0] for _ in texts])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    assert client.post(f"{path}/chat", data={"message": paste}).status_code == 303
+    page = client.get(path).text
+    assert "50% JD evidence coverage" in page and "Review proposal" not in page

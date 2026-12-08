@@ -142,15 +142,28 @@ def create_app(db=None, coach=None):
         message, confirmed = message.strip(), confirmed.strip()
         if not message:
             raise HTTPException(422, "Enter a message before sending.")
-        pasted = re.split(r"\n\s*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
+        turns = recent_turns(resume)
+        last = turns[0] if turns else {}
+        pending = last.get("clarification")
+        pending_request = last.get("clarification_request") or last.get("company_request")
+        request_text = message
+        pasted = re.split(r"(?:^|\n)[ \t]*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
+        starts_with_request = re.match(r"(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel)\b", message, re.I)
+        has_jd_heading = re.search(r"(?im)^\s*(?:required|minimum|preferred) qualifications\s*:?\s*$", message)
         if len(pasted) == 2 and pasted[1].strip():
-            message, jd = pasted[0].strip() or "Match this job description", pasted[1]
+            request_text = pasted[0].strip() or (pending_request if pending == "jd" else "Match this job description")
+            jd = pasted[1]
+        elif "\n" in message and not starts_with_request and (pending == "jd" or has_jd_heading):
+            request_text = pending_request if pending == "jd" else "Match this job description"
+            jd = message
+        elif pending == "jd" and jd and re.fullmatch(r"(?:here (?:it is|you go)|use this|this one|here's the jd)[.!]?", message, re.I):
+            request_text = pending_request
         if jd is not None and len(jd) > 12000:
             raise HTTPException(422, "Keep the job description under 12,000 characters.")
-        turns = recent_turns(resume)
-        pending_company = turns[0].get("company_request") if turns else None
-        inferred_company = target_company(message)
-        reply_company = company_reply(message) if pending_company and not inferred_company else ""
+        inferred_company = target_company(request_text)
+        reply_company = company_reply(message) if (pending == "company" or last.get("company_request")) and not inferred_company else ""
+        if reply_company:
+            request_text = pending_request
         # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
         company = inferred_company or reply_company or ((company or "").strip() if "company" in target_fields else None)
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
@@ -159,26 +172,30 @@ def create_app(db=None, coach=None):
         sections = read(resume_version(resume, base))["sections"]
         baseline = read(resume_version(resume, 1))["sections"]
         previous = None
-        for turn in turns:
-            if turn.get("proposal") and turn.get("job_revision", 0) == revision:
-                candidate = read(resume.collection("proposals").document(turn["proposal"]))
-                if candidate["base"] == base and "applied" not in candidate:
-                    previous = candidate
-                break
+        same_context = last.get("job_revision", 0) == revision and last.get("base") == base
+        if same_context and last.get("proposal"):
+            candidate = read(resume.collection("proposals").document(last["proposal"]))
+            if candidate["base"] == base and "applied" not in candidate:
+                previous = candidate
         if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
             raise HTTPException(422, "Choose a section from this resume.")
-        selected = int(section) if section else choose_section(message, sections)
-        if selected is None and previous:
-            selected = previous["section"]
-        if selected is None and turns and turns[0].get("job_revision", 0) == revision:
-            selected = turns[0].get("section")
-        if selected is None and re.search(r"\b(tailor|optimi[sz]e)\b", message, re.I):
+        selected = int(section) if section else choose_section(request_text, sections)
+        if same_context and pending == "section":
+            label = message.casefold().rstrip(".!?").removeprefix("the ").removesuffix(" please").rstrip(",").removesuffix(" section")
+            labels = {item["title"].casefold() for item in sections}
+            named_section = choose_section(label, sections) if label in labels | {
+                "experience", "skills", "summary", "projects", "education"} else None
+            if named_section is not None or (section and message.casefold().rstrip(".!") in {"this one", "this section", "yes"}):
+                selected = named_section if named_section is not None else selected
+                request_text = pending_request
+        if selected is None and re.search(r"\b(tailor|optimi[sz]e)\b", request_text, re.I):
             selected = choose_section("experience", sections)
-        reply_to_question = bool(turns and turns[0].get("needs_fact") and
-                                 turns[0].get("job_revision") == revision and turns[0].get("base") == base)
+        reply_to_question = bool(same_context and last.get("needs_fact"))
         if (not confirmed and reply_to_question and len(message) <= 500
                 and re.match(r"^(yes[, ]+)?I\s+(owned|led|managed|built|measured|contributed|supported|did|was|helped)\b", message, re.I)):
             confirmed = message
+        if confirmed and reply_to_question:
+            selected = last.get("section") if selected is None else selected
         if confirmed and selected is None:
             raise HTTPException(422, "Choose the section this confirmed fact belongs to.")
         section_facts = {}
@@ -187,12 +204,13 @@ def create_app(db=None, coach=None):
             if turn.get("confirmed"):
                 section_facts.setdefault(turn.get("section"), []).append(turn["confirmed"])
                 match_facts.append(turn["confirmed"])
-        request_text = pending_company if reply_company else message
         if confirmed:
             section_facts.setdefault(selected, []).insert(0, confirmed)
             match_facts.insert(0, confirmed)
             if reply_to_question:
-                request_text = "Use the confirmed fact in the requested edit" + (" and check the JD" if state.get("jd") else "")
+                request_text = last.get("clarification_request") or "Use the confirmed fact in the requested edit"
+        if not previous and same_context and last.get("matches") and message.casefold().rstrip(".?!") == "why":
+            request_text = "What are the gaps?"
         result, metrics = coach.respond(request_text, state.get("company", ""), state.get("jd", ""),
                                         selected, sections, baseline, section_facts, previous, match_facts[:12],
                                         confirmed)
@@ -206,8 +224,11 @@ def create_app(db=None, coach=None):
             "needs_fact": result.needs_fact,
             "created": firestore.SERVER_TIMESTAMP,
         }
-        if result.needs_company:
-            data["company_request"] = request_text
+        if result.clarification or result.needs_fact:
+            data["clarification"] = result.clarification or "fact"
+            data["clarification_request"] = request_text
+        if result.review and previous:
+            data["proposal"] = last["proposal"]
         batch = db.batch()
         if result.draft and selected is not None:
             after = result.draft.after

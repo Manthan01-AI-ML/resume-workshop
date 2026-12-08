@@ -317,7 +317,11 @@
         {% for turn in turns %}
           {% set is_current = turn.job_revision == job.get("job_revision", 0) and turn.base == current %}
           <article class="message">
-            <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
+            {% if turn.message|length > 1200 %}
+              <details class="user-message"><summary>You · Pasted text</summary><p class="copy">{{ turn.message }}</p></details>
+            {% else %}
+              <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
+            {% endif %}
             {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
             <p class="copy"><strong>Assistant</strong><br>{{ turn.answer }}</p>
             {% if turn.score is not none %}

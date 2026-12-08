@@ -34,7 +34,7 @@ Use this as a localhost demo with synthetic resumes. Public multi-user deploymen
 
 1. `parsing.py` imports the resume into sections. It detects simple two-column layouts and runs local OCR only on image-heavy pages with little readable text.
 2. `agents.py` routes by chat intent and selected context. Company Research returns public sources. JD Matching retrieves evidence through a small Qdrant collection and computes an explicit coverage rubric. Section Enhancement uses a LangChain structured model call for one targeted bullet and can move a relevant bullet up within the section.
-3. `app.py` gives the edit step the current draft, original evidence and explicit candidate confirmations. It stores turns and proposals in Firestore. Recent turns resolve references such as “shorten that.”
+3. `app.py` gives the edit step the current draft, original evidence and explicit candidate confirmations. It stores turns and proposals in Firestore. A pending clarification stores the original request and the input it needs. A short answer can resume that request after reload. An unrelated turn clears the implicit reference to a previous draft.
 4. `storage.py` applies the proposal transactionally. It checks the resume version and job revision, writes the new version and records the proposal as applied. A retry reuses the original save.
 5. `resume.html` renders the source, short rationale, before/after, Apply and saved comparison. Reload reads from Firestore.
 
@@ -43,6 +43,8 @@ Use this as a localhost demo with synthetic resumes. Public multi-user deploymen
 Import a synthetic resume with an Experience section and a bullet such as “Supported a FastAPI rollout by reviewing logs.” Set the company to **Stripe** and paste a short demo JD containing **FastAPI or Flask**, **Python**, and **Kubernetes** on separate lines. Send **Research Stripe and tailor my experience for this JD. Make the rollout bullet shorter and start with Reviewed.**
 
 Open the proposal, inspect the source, then Apply and reload. To demonstrate clarification, ask to quantify impact. Answer with a specific fact you can confirm, such as ownership of the rollback plan.
+
+To test the chat without setting form fields, send **Check job match** and paste a JD into the next message. Follow up with **What are the gaps?**. Then send **Shorten it** and answer **Experience**. After the proposal, ask **Why?** to read its rationale or **Apply it** to surface the review link. Use **Apply edit** on the preview to save it.
 
 ## Verify
 

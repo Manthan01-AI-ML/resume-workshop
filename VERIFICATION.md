@@ -74,6 +74,13 @@ Full-sentence coverage remains a conservative heuristic. Run the evidence rows a
 - A Chrome run uploaded a fresh PDF, summarized saved resume evidence, asked which company to research, reloaded, and accepted `open ai` as the company. The result rendered an excerpt from OpenAI's interview guide and linked to its roles. No edit proposal was created.
 - The browser run passed in isolation after an initial upload timed out while the emulator was shared with pytest.
 
+## Real-resume conversational retest
+
+- **61 pytest cases passed.** New checks cover raw and labeled JD pastes, short or polite section replies, draft refinements, match-only and combined prompts, changing topics, and moving from the rationale to review without saving.
+- A fresh Chrome session used the user's GenAI resume and the full Careerflow JD. It exercised both a topic switch and a completed company clarification, then pasted the JD into chat after reload. The UI displayed 15 requirements and 39% evidence coverage. A short gap question and an explicit request to avoid edits both left the resume unchanged.
+- The conversation resolved an ambiguous edit, continued after a short section reply, showed the draft rationale, and surfaced review for “apply it.” Backing out did not save. Clicking Apply, reloading and comparing proved that only the third of 13 Experience bullets changed. The metrics and wording apart from the opening verb and punctuation were retained. Repeating Apply did not create another version.
+- The Chrome format matrix passed again with 9 valid and 10 rejected uploads. Competing Apply requests yielded one save and one conflict. A separate localhost smoke check ran all three agents in one turn and verified each standalone route.
+
 ## Five-minute recording guide
 
 1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.

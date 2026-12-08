@@ -41,7 +41,8 @@ class Turn:
     draft: Draft | None = None
     focus: int = 0
     needs_fact: bool = False
-    needs_company: bool = False
+    clarification: str = ""
+    review: bool = False
     section: int | None = None
 
 
@@ -350,13 +351,17 @@ class ResumeCoach:
         metrics = {"model_calls": 0}
         agents, sources, matches = [], [], []
         result = Turn("", agents, sources, matches, None)
-        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit)\b", message, re.I))
+        follow_up = message.casefold().rstrip(".!?").strip()
+        refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
+        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
         wants_research = bool(company and (asks_research or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
-        wants_edit = bool(new_fact or re.search(
+        wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
-        analysis_only = bool(re.search(r"\b(how well|score|gaps|assess|analyse|analyze|research only)\b", message, re.I))
+        if re.search(r"\b(?:(?:don['’]t|do not|without) (?:edit\w*|chang\w*|rewrit\w*|apply\w*)|research only)\b", message, re.I):
+            wants_edit = False
+        analysis_only = bool(re.search(r"\b(how well|score|gaps|what(?:'s| is) missing|assess|analyse|analyze|research only)\b", message, re.I))
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
         if wants_research:
@@ -374,14 +379,24 @@ class ResumeCoach:
                 matches.extend(rows)
             except (OSError, ValueError, RuntimeError):
                 result.answer = "Resume evidence retrieval is temporarily unavailable. "
-        if asks_research and not company:
+        if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
+            result.answer = "Okay. Ask me when you want to start another change."
+        elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)(?: (?:it|that|the (?:edit|change|draft|preview)))?", follow_up):
+            result.review = previous is not None
+            result.answer = ("Open the preview and choose Apply edit to save this change." if previous else
+                             "Choose a draft from the conversation or ask for a fresh edit.")
+        elif previous and re.fullmatch(r"why(?: (?:this|that)(?: change| edit| wording)?)?", follow_up):
+            result.review = True
+            result.answer = previous["reason"]
+        elif asks_research and not company:
             result.answer = "Which company should I research?"
-            result.needs_company = True
+            result.clarification = "company"
         elif wants_match and not jd and not sources:
             result.answer = "Paste the job description to compare this resume with the role."
+            result.clarification = "jd"
         elif wants_research and not sources and not jd:
             result.answer = "I could not verify a hiring source for this company. Check the company name or paste its job description."
-        elif analysis_only and (matches or sources):
+        elif analysis_only and not wants_edit and (matches or sources):
             result.answer += "Review the evidence and gaps below."
         elif not wants_edit:
             if not result.answer:
@@ -401,11 +416,13 @@ class ResumeCoach:
                 section = choose_section("experience", current)
             if section is None:
                 result.answer += "Which section should I edit? Choose a section or name it in your message."
+                result.clarification = "section"
             else:
                 agents.append("Section Enhancement")
                 result.section = section
                 facts = section_facts.get(section, [])[:8]
-                using_preview = bool(previous and previous["section"] == section)
+                using_preview = bool(previous and previous["section"] == section and
+                                     (refine_draft or re.search(r"\b(?:it|that|this (?:draft|change|edit)|again)\b", message, re.I)))
                 here = previous["after"] if using_preview else current[section]["text"]
                 lines = here.splitlines()
                 marked = [i for i, line in enumerate(lines) if BULLET.match(line)]
