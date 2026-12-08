@@ -355,6 +355,7 @@
         {% else %}
           <p>Choose a starting point or write your own request.</p>
         {% endfor %}
+          <p class="meta" role="status" data-chat-status></p>
         </div>
         <form class="composer" method="post" action="/resumes/{{ resume_id }}/chat">
           <div class="quick-actions" aria-label="Suggested prompts">
@@ -434,6 +435,7 @@
     });
   }
   const chatLog = document.querySelector('[data-chat-log]');
+  const chatStatus = document.querySelector('[data-chat-status]');
   if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
 
   document.querySelectorAll('[data-prompt]').forEach((button) => {
@@ -455,8 +457,13 @@
     button.dataset.original = button.textContent;
     button.textContent = button.dataset.pending;
     button.disabled = true;
+    if (chatStatus && event.target.matches('.composer')) {
+      chatStatus.textContent = 'Assistant is working on your request…';
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
   });
   window.addEventListener('pageshow', () => {
+    if (chatStatus) chatStatus.textContent = '';
     document.querySelectorAll('[data-original]').forEach((button) => {
       button.textContent = button.dataset.original;
       button.disabled = false;

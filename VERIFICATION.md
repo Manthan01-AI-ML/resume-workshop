@@ -2,7 +2,7 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-Latest Desktop audit: **31 automated checks passed** against the local Firestore emulator. Fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
+Latest submission audit: **72 automated checks passed** against the local Firestore emulator and **63 Chrome regression cases passed** against the localhost app. The historical checks below record earlier fixes and browser runs. Tests with exact output assertions inject controlled specialist responses.
 
 ## Workspace and review UX
 
@@ -89,6 +89,12 @@ Word list items now retain their edit target markers, nested tables keep their c
 
 The initial browser pass recorded one navigation timeout and one error-message expectation mismatch on a file with the wrong extension. The final serial rerun passed both. The live suite checks representative layouts, supported input limits, and local recovery. It does not measure arbitrary PDF fidelity, sustained traffic, or production latency.
 
+## Submission closure
+
+- Chrome ran `Optimize my resume for Google` on a synthetic Word resume. The app rendered Google's official hiring guidance, proposed the supported contribution as “Reviewed logs to support a FastAPI rollout,” and preserved the other Experience bullet. Apply, reload and compare succeeded. The separate Skills example reordered the candidate's existing data-science skills.
+- A LangChain callback test observed `company_research` and `jd_matching` before `section_enhancement` and asserted that the enhancement stage received both results. The Chrome demo also exercised the combined workflow with live providers. The browser tested the accessible work-in-progress indicator. Responses display after processing completes.
+- The submission package contains the five-minute narrated browser demo, regression matrix, detailed responsible-use statement, full visible chat history through export, and code-tool inputs. The trace scope and redactions are documented in the trace itself.
+
 ## Five-minute recording guide
 
 1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.
@@ -97,4 +103,4 @@ The initial browser pass recorded one navigation timeout and one error-message e
 4. **3:10–4:25** Trace `app.py` → `agents.py` → `storage.py`. Explain why the model cannot write a resume version.
 5. **4:25–5:00** Show the stale Apply or timeout result and the measured trade-off.
 
-**Submission remaining.** Record the five-minute walkthrough and include the full AI chat/prompt traces with the disclosure in the README. The app and emulator were run locally. Login, cloud deployment, load testing and complex arbitrary resume layouts remain outside the verified scope.
+The app and emulator ran locally. Login, cloud deployment, load testing and complex arbitrary resume layouts remain outside the verified scope.

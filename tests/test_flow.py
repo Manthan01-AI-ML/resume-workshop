@@ -810,3 +810,85 @@ def test_invalid_explicit_bullet_does_not_edit_the_first_bullet(message):
     result, metrics = coach.respond(message, "", "", None, sections, sections, {}, None, [])
     assert "could not find that bullet" in result.answer
     assert result.draft is None and metrics["model_calls"] == 0
+
+
+def test_exact_google_request_gets_official_guidance_and_a_preview(monkeypatch):
+    import httpx
+    from agents import ResumeCoach, search_company
+
+    def public_page(url, **kwargs):
+        assert url == "https://www.google.com/about/careers/applications/how-we-hire/"
+        return httpx.Response(200, request=httpx.Request("GET", url), text=(
+            "<li>Align your skills and experience with the job description</li>"
+            "<li>Be specific about projects you’ve worked on or managed</li>"
+        ))
+
+    def model(schema, task, **data):
+        assert data["company"][0]["title"] == "Google Careers: How we hire"
+        return schema(after="Helped roll out FastAPI.", reason="Makes the contribution more specific.")
+
+    monkeypatch.setattr(httpx, "get", public_page)
+    search_company.cache_clear()
+    try:
+        app = create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model))
+        client = TestClient(app, follow_redirects=False)
+        path = upload(client)
+        assert client.post(f"{path}/chat", data={"message": "Optimize my resume for Google"}).status_code == 303
+        page = client.get(path).text
+        assert "Google Careers: How we hire" in page and "Review proposal" in page
+    finally:
+        search_company.cache_clear()
+
+
+def test_langchain_runs_three_specialist_stages():
+    from langchain_core.callbacks import BaseCallbackHandler
+    from agents import ResumeCoach
+
+    class Trace(BaseCallbackHandler):
+        names = []
+
+        def on_chain_start(self, serialized, inputs, *, name=None, **kwargs):
+            self.names.append(name)
+
+    def model(schema, task, **data):
+        assert data["matches"] == ["FastAPI"] and data["company"][0]["title"] == "Example hiring"
+        return schema(after="Helped roll out FastAPI.", reason="Highlights matching experience.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts],
+                        search=lambda company, role: [{"title": "Example hiring", "text": "Writes APIs"}])
+    section = [{"title": "Experience", "text": "Supported a FastAPI rollout."}]
+    trace = Trace()
+    result, _ = coach.respond("Research Example and tailor my experience to this JD", "Example", "FastAPI",
+                              0, section, section, {}, None, [], config={"callbacks": [trace]})
+    assert result.draft and result.score == 100
+    assert {"company_research", "jd_matching", "section_enhancement"} <= set(trace.names)
+    assert trace.names.index("section_enhancement") > trace.names.index("jd_matching")
+
+
+def test_data_scientist_sample_prioritizes_existing_skills():
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("A supported skill reorder should not require a model call.")
+
+    current = [{"title": "Skills", "text": "Docker, pandas, Python, FastAPI, scikit-learn"}]
+    result, metrics = ResumeCoach(model=unexpected_model).respond(
+        "Make my skills section more relevant for a data scientist role", "", "", None,
+        current, current, {}, None, [],
+    )
+    assert result.draft.after == "pandas, Python, scikit-learn, Docker, FastAPI"
+    assert metrics["model_calls"] == 0
+
+
+def test_model_echo_cannot_become_a_resume_line():
+    from agents import ResumeCoach
+
+    def echo(schema, task, **data):
+        return schema(after="Updated my experience section to match this job description.", reason="Echoed request.")
+
+    current = [{"title": "Experience", "text": "Supported a FastAPI rollout by reviewing logs."}]
+    result, _ = ResumeCoach(model=echo, embed=lambda texts: [[1.0] for _ in texts]).respond(
+        "Update my experience section to better match this job description", "", "FastAPI", None,
+        current, current, {}, None, [],
+    )
+    assert result.draft is None and "could not ground" in result.answer

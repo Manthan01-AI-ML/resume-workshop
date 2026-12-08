@@ -12,6 +12,7 @@ import httpx
 from langchain_core.exceptions import OutputParserException
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda, RunnablePassthrough
 from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, Field
@@ -132,6 +133,15 @@ def generate(schema, task, **data):
 
 @lru_cache(maxsize=50)
 def search_company(company, role):
+    if company.casefold() == "google":
+        url = "https://www.google.com/about/careers/applications/how-we-hire/"
+        reply = httpx.get(url, timeout=8)
+        reply.raise_for_status()
+        guidance = reply.text.casefold()
+        if "align your skills and experience" not in guidance or "be specific about projects" not in guidance:
+            return []
+        return [{"title": "Google Careers: How we hire", "url": url + "#your-resume",
+                 "text": "Connect existing experience to the role requirements. Describe your specific project contribution and include measured outcomes when you have them."}]
     if company.casefold() == "openai":
         url = "https://openai.com/interview-guide/"
         reply = httpx.get(url, timeout=6)
@@ -360,23 +370,94 @@ def requested_bullet(message, section):
     return int(value) if len(value) < 6 else 0
 
 
+def data_science_skills(text, request):
+    if not re.search(r"\bdata scien(?:ce|tist)\b", request, re.I) or "," not in text:
+        return None
+    skills = [skill.strip() for skill in text.split(",")]
+    relevant = {"python", "r", "sql", "pandas", "numpy", "scipy", "scikit-learn", "statistics", "machine learning"}
+    if not all(skills) or not any(skill.casefold() in relevant for skill in skills):
+        return None
+    ordered = sorted(skills, key=lambda skill: skill.casefold() not in relevant)
+    return Rewrite(after=", ".join(ordered), reason="Moved existing data science skills ahead of supporting tools.")
+
+
+def action_first(line):
+    text = BULLET.sub("", line).rstrip(". ")
+    match = re.fullmatch(r"Supported (.+?) by (reviewing|testing|building|documenting|monitoring) (.+)", text, re.I)
+    if not match:
+        return None
+    project, action, detail = match.groups()
+    verb = {"reviewing": "Reviewed", "testing": "Tested", "building": "Built",
+            "documenting": "Documented", "monitoring": "Monitored"}[action.casefold()]
+    return Rewrite(after=f"{verb} {detail} to support {project}.",
+                   reason="Leads with the existing contribution, in line with the hiring guidance.")
+
+
 class ResumeCoach:
     def __init__(self, model=generate, embed=embed_texts, search=search_company):
         self.model = model
         self.embed = embed
         self.search = search
+        self.workflow = (
+            RunnablePassthrough.assign(route=RunnableLambda(self.route, name="conversation_router"))
+            | RunnablePassthrough.assign(
+                research=RunnableLambda(self.research, name="company_research"),
+                matching=RunnableLambda(self.match, name="jd_matching"),
+            )
+            | RunnableLambda(lambda state: self.enhance(**state), name="section_enhancement")
+        )
 
     def respond(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
-                new_fact=""):
+                new_fact="", *, config=None):
         started = monotonic()
-        metrics = {"model_calls": 0}
-        agents, sources, matches = [], [], []
-        result = Turn("", agents, sources, matches, None)
-        follow_up = message.casefold().rstrip(".!?").strip()
-        refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
+        result, metrics = self.workflow.invoke(dict(
+            message=message, company=company, jd=jd, section=section, current=current, original=original,
+            section_facts=section_facts, previous=previous, match_facts=match_facts, new_fact=new_fact,
+        ), config=config)
+        metrics["elapsed_ms"] = round((monotonic() - started) * 1000)
+        return result, metrics
+
+    @staticmethod
+    def route(state):
+        message, company = state["message"], state["company"]
         wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
         wants_research = bool(company and (asks_research or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
+        return wants_match, asks_research, wants_research
+
+    def research(self, state):
+        if not state["route"][2]:
+            return []
+        roles = ("data scientist", "software engineer", "backend engineer", "machine learning engineer")
+        role = next((role for role in roles if includes(state["message"], role)), "engineering")
+        try:
+            return self.search(state["company"], role)
+        except (httpx.HTTPError, ValueError, KeyError):
+            return []
+
+    def match(self, state):
+        if not state["route"][0] or not state["jd"]:
+            return [], None, ""
+        try:
+            rows, score = match_jd(state["jd"], state["original"], state["match_facts"], self.embed)
+            return rows, score, ""
+        except (OSError, ValueError, RuntimeError):
+            return [], None, "Resume evidence retrieval is temporarily unavailable. "
+
+    def enhance(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
+                new_fact, route, research, matching):
+        metrics = {"model_calls": 0}
+        wants_match, asks_research, wants_research = route
+        sources = research
+        matches, score, error = matching
+        agents = []
+        if wants_research:
+            agents.append("Company Research & Optimization")
+        if wants_match and jd:
+            agents.append("Job Description Matching")
+        result = Turn(error, agents, sources, matches, score)
+        follow_up = message.casefold().rstrip(".!?").strip()
+        refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
@@ -385,21 +466,6 @@ class ResumeCoach:
         analysis_only = bool(re.search(r"\b(how well|score|gaps|what(?:'s| is) missing|assess|analyse|analyze|research only)\b", message, re.I))
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
-        if wants_research:
-            agents.append("Company Research & Optimization")
-            roles = ("data scientist", "software engineer", "backend engineer", "machine learning engineer")
-            role = next((role for role in roles if includes(message, role)), "engineering")
-            try:
-                sources.extend(self.search(company, role))
-            except (httpx.HTTPError, ValueError, KeyError):
-                pass
-        if wants_match and jd:
-            agents.append("Job Description Matching")
-            try:
-                rows, result.score = match_jd(jd, original, match_facts, self.embed)
-                matches.extend(rows)
-            except (OSError, ValueError, RuntimeError):
-                result.answer = "Resume evidence retrieval is temporarily unavailable. "
         if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
             result.answer = "Okay. Ask me when you want to start another change."
         elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)(?: (?:it|that|the (?:edit|change|draft|preview)))?", follow_up):
@@ -462,21 +528,35 @@ class ResumeCoach:
                     if matches and not using_preview and number is None:
                         matched_lines = [item["evidence"] for item in matches if item["status"] == "Supported"]
                         focus = next((i for i in targets if lines[i] in matched_lines), focus)
+                    researched_edit = None
+                    if sources and not matches and not using_preview and not new_fact and number is None:
+                        for index in targets:
+                            researched_edit = action_first(lines[index])
+                            if researched_edit:
+                                focus = index
+                                break
                     source_lines = [line for line in known if BULLET.match(line)] if marked else known
                     source = max(source_lines or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
                     try:
                         statement = confirmed_statement(new_fact)
+                        skills = (data_science_skills(lines[focus], message)
+                                  if "skills" in words(current[section]["title"]) and not new_fact else None)
                         if statement and not includes(lines[focus], statement):
                             rewrite = Rewrite(
                                 after=f"{lines[focus].rstrip('. ')}. {statement}",
                                 reason="Added the contribution you explicitly confirmed.",
                             )
+                        elif skills is not None:
+                            rewrite = skills
+                        elif researched_edit is not None:
+                            rewrite = researched_edit
                         else:
                             metrics["model_calls"] += 1
                             rewrite = self.model(
                                 Rewrite, "Rewrite exactly one resume bullet. Keep factual scope, tools, numbers and ownership. "
                                 "Only source and confirmed_facts establish claims. Use job or company language to "
                                 "prioritize relevant facts and explain that choice in the reason. "
+                                "The request is an editing goal. Never turn the request itself into resume text. "
                                 "Keep the answer brief. If a request cannot be supported, preserve the factual wording.",
                                 request=message, bullet=lines[focus], source=source, confirmed_facts=facts,
                                 matches=[item["requirement"] for item in matches if item["status"] == "Supported"],
@@ -490,7 +570,11 @@ class ResumeCoach:
                         missing = [alias for item in matches if item["status"] == "Evidence missing" for alias in item["alternatives"]]
                         required_facts = [confirmed_statement(fact) for fact in facts
                                           if includes(lines[focus], confirmed_statement(fact))]
+                        evidence_words = set(normalized(" ".join([source, *facts])).split()) - {
+                            "a", "an", "and", "for", "in", "my", "of", "the", "to", "with",
+                        }
                         valid = (draft.after and len(draft.after.splitlines()) == 1 and
+                                 bool(evidence_words.intersection(normalized(draft.after).split())) and
                                  verify_draft(draft, facts) and
                                  all(includes(draft.after, fact) for fact in required_facts) and
                                  not any(includes(draft.after, term) for term in missing))
@@ -516,5 +600,4 @@ class ResumeCoach:
                         result.answer += "The language model could not produce a valid edit. Retry or use the section editor."
         if wants_research and not sources and jd:
             result.answer += " Company research was unavailable. This is based on the JD."
-        metrics["elapsed_ms"] = round((monotonic() - started) * 1000)
         return result, metrics
