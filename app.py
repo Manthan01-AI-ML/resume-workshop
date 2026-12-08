@@ -1,3 +1,4 @@
+from difflib import SequenceMatcher
 import os
 import re
 from pathlib import Path
@@ -24,6 +25,15 @@ def recent_turns(resume, count=18):
 
 async def submitted_target_fields(request: Request):
     return {"company", "jd"}.intersection(await request.form())
+
+
+def section_diff(before, after):
+    old, new = before.splitlines(), after.splitlines()
+    edits = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return [
+        ("\n".join(old[a:b]), "\n".join(new[c:d]))
+        for operation, a, b, c, d in edits if operation != "equal"
+    ]
 
 
 def create_app(db=None, coach=None):
@@ -78,7 +88,7 @@ def create_app(db=None, coach=None):
             if not 1 <= compare <= current:
                 raise HTTPException(404, "This comparison version could not be found.")
             older = read(resume_version(resume, compare))["sections"]
-            changes = [(item["title"], previous["text"], item["text"])
+            changes = [(item["title"], previous["text"], item["text"], section_diff(previous["text"], item["text"]))
                        for previous, item in zip(older, sections) if previous["text"] != item["text"]]
         return render(request, resume_id=resume.id, filename=state["filename"],
                       current=current, version=selected, sections=sections, changes=changes, compare=compare,
@@ -203,6 +213,7 @@ def create_app(db=None, coach=None):
         state = read(resume)
         stale = state["active"] != change["base"] or state.get("job_revision", 0) != change.get("job_revision", 0)
         return render(request, proposal=change, proposal_id=proposal_id.hex,
+                      changed_lines=section_diff(change["before"], change["after"]),
                       resume_id=resume.id, stale=stale)
 
     @app.post("/resumes/{resume_id}/proposals/{proposal_id}/apply")

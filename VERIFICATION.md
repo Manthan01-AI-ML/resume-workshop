@@ -2,7 +2,11 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-Latest Desktop audit: **29 automated checks passed** against the local Firestore emulator. Two fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
+Latest Desktop audit: **30 automated checks passed** against the local Firestore emulator. Fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
+
+## Workspace and review UX
+
+The browser run covered upload, both starter prompts, live JD matching, changed-line preview, Apply and saved-version comparison. A regression test checks that changed lines are shown immediately with the full section available on demand. At 1280px the chat and resume panels sat side by side with Send in view. At 390px the panels and before/after views stacked, the starter prompt opened the job fields, and neither page overflowed horizontally.
 
 ## Real-document regressions
 

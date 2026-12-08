@@ -435,3 +435,16 @@ def test_marked_bullet_edit_stays_under_its_employer(request_text):
         "Engineer | Contoso",
         "- Built dashboards.",
     ]
+
+
+def test_review_puts_the_changed_lines_first(browser):
+    path = upload(browser)
+    proposal = preview(browser, path, "Contributed to a FastAPI rollout.\nKept the release notes.")
+    markup = browser.get(proposal).text
+    highlight = re.search(r'<div class="comparison" data-changes>(.*?)</div>', markup, re.S)
+    assert highlight
+    assert "Supported a FastAPI rollout." in highlight[1]
+    assert "Contributed to a FastAPI rollout." in highlight[1]
+    assert "View full section" in markup
+    assert browser.post(f"{proposal}/apply").status_code == 303
+    assert 'data-changes' in browser.get(f"{path}?version=2&compare=1").text
