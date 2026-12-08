@@ -1,6 +1,7 @@
 from io import BytesIO
 from functools import lru_cache
 from pathlib import Path
+import re
 from threading import Lock
 from zipfile import BadZipFile, ZipFile
 
@@ -12,6 +13,7 @@ import pymupdf
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
+BULLET = re.compile(r"^\s*[•●▪◦‣*-]\s+")
 ocr_lock = Lock()
 HEADINGS = {
     "summary", "profile", "objective", "professional summary", "experience",
@@ -127,15 +129,27 @@ def parse_resume(filename, data):
     sections = []
     title = "Resume details"
     lines = []
+    bullet_indent = None
     for raw in text.splitlines():
         line = raw.strip()
+        indent = len(raw) - len(raw.lstrip())
         if line.casefold().rstrip(":").strip() in HEADINGS:
             if lines:
                 sections.append({"title": title, "text": "\n".join(lines)})
             title = line.rstrip(":").strip()
             lines = []
+            bullet_indent = None
+        elif BULLET.match(line):
+            lines.append(line)
+            bullet_indent = indent
+        elif extension == ".pdf" and line and bullet_indent is not None and indent > bullet_indent:
+            # The PDF sorter indents wrapped lines more deeply than the bullet marker.
+            lines[-1] += " " + line
         elif line:
             lines.append(line)
+            bullet_indent = None
+        else:
+            bullet_indent = None
     if lines:
         sections.append({"title": title, "text": "\n".join(lines)})
     if not sections:

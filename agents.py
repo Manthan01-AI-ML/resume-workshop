@@ -16,6 +16,7 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient, models
+from parsing import BULLET
 
 
 class Rewrite(BaseModel):
@@ -168,18 +169,54 @@ def hiring_text(content):
     return " ".join(plain.split())[:650]
 
 
+REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have",
+                     "required qualifications", "minimum qualifications"}
+PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "bonus"}
+
+
+def qualification_lines(jd):
+    start = re.search(r"(?im)^[ \t]*(?:required|minimum) qualifications[ \t]*:?[ \t]*$", jd)
+    if not start:
+        yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", jd)
+        return
+    # Long postings have introductory and application material outside the qualifications.
+    pending = ""
+    for raw in re.split(r"\n|(?<=\s)(?=[•●▪◦‣]\s)", jd[start.start():]):
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        heading = line.casefold().rstrip(":")
+        if heading in {"tech stack", "how to apply", "benefits", "submission requirements"} or heading.startswith("why "):
+            break
+        if heading in REQUIRED_HEADINGS | PREFERRED_HEADINGS:
+            if pending:
+                yield pending
+                pending = ""
+            yield line
+        elif BULLET.match(line) or line in {"•", "●", "▪", "◦", "‣"}:
+            if pending:
+                yield pending
+            pending = line
+        elif pending:
+            pending += " " + line
+        else:
+            yield line
+    if pending:
+        yield pending
+
+
 def requirements(jd):
     rows = []
     preferred = False
-    for line in re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", jd):
-        line = line.strip(" \t-*•")
+    for line in qualification_lines(jd):
+        line = BULLET.sub("", line.strip(), count=1)
         if not line:
             continue
         head = line.casefold().rstrip(":")
-        if head in {"required", "requirements", "qualifications", "must have", "required qualifications"}:
+        if head in REQUIRED_HEADINGS:
             preferred = False
             continue
-        if head in {"preferred", "preferred qualifications", "nice to have", "bonus"}:
+        if head in PREFERRED_HEADINGS:
             preferred = True
             continue
         if line.endswith(":") or len(line) > 350:
@@ -292,12 +329,15 @@ class ResumeCoach:
                 using_preview = bool(previous and previous["section"] == section)
                 here = previous["after"] if using_preview else current[section]["text"]
                 lines = here.splitlines()
+                marked = [i for i, line in enumerate(lines) if BULLET.match(line)]
+                targets = marked or list(range(len(lines)))
                 known = (original[section]["text"] if section < len(original) else "").splitlines()
-                focus = previous.get("focus", 0) if using_preview else 0
+                focus = previous.get("focus", targets[0]) if using_preview else targets[0]
                 ordinal = re.search(r"\b(first|second|third|[123])\s+bullet\b", message, re.I)
                 if ordinal:
-                    focus = {"first": 0, "second": 1, "third": 2, "1": 0, "2": 1, "3": 2}[ordinal[1].lower()]
-                if focus >= len(lines):
+                    number = {"first": 0, "second": 1, "third": 2, "1": 0, "2": 1, "3": 2}[ordinal[1].lower()]
+                    focus = targets[number] if number < len(targets) else -1
+                if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
                 elif re.search(r"\b(quantif\w*|metrics?|numbers?|more senior|ownership)\b", message, re.I) and not facts and not re.search(r"\d", lines[focus]):
                     result.answer += "Which part did you own, and what impact did you actually measure? Add only facts you can confirm."
@@ -305,8 +345,9 @@ class ResumeCoach:
                 else:
                     if matches and not using_preview and not ordinal:
                         matched_lines = [item["evidence"] for item in matches if item["status"] == "Supported"]
-                        focus = next((i for i, line in enumerate(lines) if line in matched_lines), focus)
-                    source = max(known or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
+                        focus = next((i for i in targets if lines[i] in matched_lines), focus)
+                    source_lines = [line for line in known if BULLET.match(line)] if marked else known
+                    source = max(source_lines or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
                     try:
                         statement = confirmed_statement(new_fact)
                         if statement and not includes(lines[focus], statement):
@@ -338,10 +379,14 @@ class ResumeCoach:
                                  all(includes(draft.after, fact) for fact in required_facts) and
                                  not any(includes(draft.after, term) for term in missing))
                         if valid:
-                            lines[focus] = draft.after
+                            marker = BULLET.match(lines[focus])
+                            lines[focus] = marker[0] + BULLET.sub("", draft.after, count=1) if marker else draft.after
                             if matches and not using_preview and not ordinal and focus:
-                                lines.insert(0, lines.pop(focus))
-                                focus = 0
+                                first = focus if marked else 0
+                                while first > 0 and BULLET.match(lines[first - 1]):
+                                    first -= 1
+                                lines.insert(first, lines.pop(focus))
+                                focus = first
                             after = "\n".join(lines)
                             if after != current[section]["text"]:
                                 result.draft = Draft(after, draft.reason, source)

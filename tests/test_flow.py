@@ -372,3 +372,66 @@ def test_tavily_connector_limits_query_and_keeps_only_web_sources(monkeypatch):
     monkeypatch.setattr(httpx, "post", search)
     sources = search_company("Example audit company", "backend engineer")
     assert [source["url"] for source in sources] == ["https://example.com/careers"]
+
+
+def test_pdf_wraps_stay_in_their_experience_bullet():
+    from parsing import parse_resume
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        for x, y, text in [
+            (50, 60, "Experience"),
+            (50, 83, "Engineer | Northwind | 2023 - Present"),
+            (54, 102, "- Built a FastAPI service"),
+            (70, 117, "with PostgreSQL and Redis."),
+            (54, 136, "- Wrote deployment notes."),
+            (50, 160, "Engineer | Contoso | 2020 - 2023"),
+            (54, 181, "- Built reporting tools."),
+        ]:
+            page.insert_text((x, y), text)
+        sections = parse_resume("wrapped.pdf", document.tobytes())
+    assert sections[0]["text"].splitlines() == [
+        "Engineer | Northwind | 2023 - Present",
+        "- Built a FastAPI service with PostgreSQL and Redis.",
+        "- Wrote deployment notes.",
+        "Engineer | Contoso | 2020 - 2023",
+        "- Built reporting tools.",
+    ]
+
+
+def test_full_job_document_matches_qualifications_instead_of_intro():
+    from agents import requirements
+
+    rows = requirements(
+        "AI Engineer\nAbout this company\nWelcome to Example.\nRole Responsibilities\n"
+        "● Build tools.\nRequired Qualifications\n● FastAPI or Flask\n"
+        "● Worked with vector databases\n  and semantic search.\n"
+        "Preferred Qualifications\n● Redis. ●\nLangSmith\nTech Stack\nPython / Firestore\nHow to Apply\nSend your CV."
+    )
+    assert [(label, preferred) for label, _, preferred in rows] == [
+        ("FastAPI or Flask", False),
+        ("Worked with vector databases and semantic search.", False),
+        ("Redis.", True),
+        ("LangSmith", True),
+    ]
+
+
+@pytest.mark.parametrize("request_text", ["Shorten the second bullet in Experience", "Tailor Experience to this JD"])
+def test_marked_bullet_edit_stays_under_its_employer(request_text):
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        assert data["bullet"] == "- Supported a FastAPI rollout."
+        return schema(after="Helped roll out FastAPI.", reason="Preserves the candidate's role.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    sections = [{"title": "Experience", "text": "Engineer | Northwind\n- Audited report quality.\n"
+                 "- Supported a FastAPI rollout.\nEngineer | Contoso\n- Built dashboards."}]
+    turn, _ = coach.respond(request_text, "", "FastAPI", 0, sections, sections, {}, None, [])
+    assert turn.draft.after.splitlines() == [
+        "Engineer | Northwind",
+        *(["- Audited report quality.", "- Helped roll out FastAPI."] if "second" in request_text else
+          ["- Helped roll out FastAPI.", "- Audited report quality."]),
+        "Engineer | Contoso",
+        "- Built dashboards.",
+    ]
