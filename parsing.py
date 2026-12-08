@@ -13,7 +13,7 @@ import pymupdf
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
-BULLET = re.compile(r"^\s*[•●▪◦‣*-]\s+")
+BULLET = re.compile(r"^\s*(?:[•●▪◦‣*–—-]|\d{1,3}[.)])\s+")
 ocr_lock = Lock()
 HEADINGS = {
     "summary", "profile", "objective", "professional summary", "experience",
@@ -77,14 +77,38 @@ def pdf_text(data):
             pages = []
             for number, page in enumerate(document, start=1):
                 text = readable_page(page)
-                if sum(char.isalnum() for char in text) < 60:
-                    text = scanned_text(page) or text
+                if len(text.splitlines()) <= 3 or sum(char.isalnum() for char in text) < 60:
+                    scanned = scanned_text(page)
+                    if len(scanned.split()) > len(text.split()):
+                        text = scanned
                 if not text:
                     raise ResumeImportError(f"No readable text on page {number}. Upload a text-based PDF or a DOCX.")
                 pages.append(text)
             return "\n".join(pages)
     except (RuntimeError, pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
         raise ResumeImportError("This PDF could not be read. Try exporting a fresh copy.") from error
+
+
+def word_lines(container):
+    for block in container.iter_inner_content():
+        if isinstance(block, Table):
+            seen = set()
+            for row in block.rows:
+                for cell in row.cells:
+                    if cell._tc not in seen:
+                        seen.add(cell._tc)
+                        yield from word_lines(cell)
+        else:
+            text = block.text.strip()
+            if not text:
+                continue
+            properties = block._p.pPr
+            numbering = properties.numPr if properties is not None else None
+            if numbering is not None and numbering.numId is not None:
+                is_list = numbering.numId.val > 0
+            else:
+                is_list = block.style.style_id.startswith(("ListBullet", "ListNumber"))
+            yield f"• {text}" if is_list and not BULLET.match(text) else text
 
 
 def docx_text(data):
@@ -94,19 +118,7 @@ def docx_text(data):
                 raise ResumeImportError("This file is not a supported DOCX.")
             if sum(file.file_size for file in archive.infolist()) > 24 * 1024 * 1024:
                 raise ResumeImportError("This DOCX is too large when opened.")
-        document = Document(BytesIO(data))
-        lines = []
-        for block in document.iter_inner_content():
-            if isinstance(block, Table):
-                seen = set()
-                for row in block.rows:
-                    for cell in row.cells:
-                        if cell._tc not in seen:
-                            lines.append(cell.text)
-                            seen.add(cell._tc)
-            else:
-                lines.append(block.text)
-        return "\n".join(lines)
+        return "\n".join(word_lines(Document(BytesIO(data))))
     except ResumeImportError:
         raise
     except (BadZipFile, PackageNotFoundError, XMLSyntaxError, KeyError, RuntimeError, ValueError) as error:

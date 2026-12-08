@@ -717,3 +717,96 @@ def test_standalone_jd_paste_is_analysis_only(paste):
     assert client.post(f"{path}/chat", data={"message": paste}).status_code == 303
     page = client.get(path).text
     assert "50% JD evidence coverage" in page and "Review proposal" not in page
+
+
+def test_word_native_bullets_do_not_turn_the_employer_into_a_bullet():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        assert data["bullet"] == "• Built a FastAPI service."
+        return schema(after="Developed a FastAPI service.", reason="Clarifies the contribution.")
+
+    document = Document()
+    document.add_paragraph("Experience", style="Heading 1")
+    document.add_paragraph("Northwind · Backend engineer")
+    document.add_paragraph("Built a FastAPI service.", style="List Bullet")
+    document.add_paragraph("Wrote deployment documentation.", style="List Number")
+    payload = BytesIO()
+    document.save(payload)
+    coach = ResumeCoach(model=model)
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    response = client.post("/resumes", files={"file": ("word.docx", payload.getvalue())})
+    path = response.headers["location"]
+    assert client.post(f"{path}/chat", data={"message": "Rewrite the first Experience bullet."}).status_code == 303
+    proposal = re.search(r'href="([^"\s]+/proposals/[^"\s]+)"', client.get(path).text)
+    assert proposal
+    assert "Developed a FastAPI service." in client.get(proposal[1]).text
+
+
+def test_nested_word_table_keeps_its_contents_in_reading_order():
+    from parsing import parse_resume
+
+    document = Document()
+    cell = document.add_table(rows=1, cols=1).cell(0, 0)
+    cell.paragraphs[0].text = "Skills"
+    cell.add_table(rows=1, cols=1).cell(0, 0).text = "Python"
+    cell.add_paragraph("Firestore")
+    payload = BytesIO()
+    document.save(payload)
+    assert parse_resume("nested.docx", payload.getvalue()) == [{"title": "Skills", "text": "Python\nFirestore"}]
+
+
+def test_text_letterhead_does_not_hide_a_scanned_resume(monkeypatch):
+    import parsing
+
+    extracted = ("Experience\nMaintained a FastAPI service for reporting and delivered a new validation pipeline."
+                 "\nSkills\nPython and Firestore")
+    monkeypatch.setattr(parsing, "scanned_text", lambda page: extracted)
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((45, 85), "Avery Example | Backend Engineer\nPortfolio and contact details available upon request.")
+        sections = parsing.parse_resume("scan.pdf", document.tobytes())
+    assert sections == [{"title": "Experience", "text": "Maintained a FastAPI service for reporting and delivered a new validation pipeline."},
+                        {"title": "Skills", "text": "Python and Firestore"}]
+
+
+def test_repeated_and_numbered_jd_items_are_counted_once():
+    from agents import requirements
+
+    jd = "Required:\n1. Experience with Python\n   or Flask\n2. Kubernetes\n- Kubernetes\nPreferred:\n- Kubernetes\n- Redis"
+    assert requirements(jd) == [
+        ("Experience with Python or Flask", ["Python", "Flask"], False),
+        ("Kubernetes", ["Kubernetes"], False),
+        ("Redis", ["Redis"], True),
+    ]
+
+
+def test_late_skill_is_found_without_increasing_embedding_budget():
+    from agents import match_jd
+
+    batches = []
+
+    def vectors(texts):
+        batches.append(len(texts))
+        return [[1.0] for _ in texts]
+
+    sections = [{"text": "\n".join(f"Project {i} reviewed validation results." for i in range(250))},
+                {"text": "Python\nFirestore"}]
+    rows, score = match_jd("Python\nFirestore", sections, [], vectors)
+    assert score == 100
+    assert [row["evidence"] for row in rows] == ["Python", "Firestore"]
+    assert batches == [160, 2]
+
+
+@pytest.mark.parametrize("message", ["Rewrite the 999th Experience bullet", "Rewrite bullet 999 in Experience"])
+def test_invalid_explicit_bullet_does_not_edit_the_first_bullet(message):
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("An out-of-range bullet must not be sent to the rewrite model.")
+
+    coach = ResumeCoach(model=unexpected_model)
+    sections = [{"title": "Experience", "text": "Northwind\n- Built a service.\n- Reviewed a rollout."}]
+    result, metrics = coach.respond(message, "", "", None, sections, sections, {}, None, [])
+    assert "could not find that bullet" in result.answer
+    assert result.draft is None and metrics["model_calls"] == 0

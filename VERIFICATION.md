@@ -81,6 +81,14 @@ Full-sentence coverage remains a conservative heuristic. Run the evidence rows a
 - The conversation resolved an ambiguous edit, continued after a short section reply, showed the draft rationale, and surfaced review for “apply it.” Backing out did not save. Clicking Apply, reloading and comparing proved that only the third of 13 Experience bullets changed. The metrics and wording apart from the opening verb and punctuation were retained. Repeating Apply did not create another version.
 - The Chrome format matrix passed again with 9 valid and 10 rejected uploads. Competing Apply requests yielded one save and one conflict. A separate localhost smoke check ran all three agents in one turn and verified each standalone route.
 
+## Extended browser regression
+
+The final Chrome run passed **63 of 63** named cases against the localhost app at 390 px or 1280 px. The cases covered 17 PDF and DOCX layouts, 18 JD variants, 18 rejected uploads with browser recovery, and 10 chat and version workflows. Major fixtures included a rotated PDF, a raster resume with a native letterhead, native Word lists, nested and merged Word tables, multilingual text, and a 250-entry resume. The separate pytest suite passed **68 cases**.
+
+Word list items now retain their edit target markers, nested tables keep their contents, and sparse selectable PDF text no longer hides a fuller OCR result. Numbered and duplicate JD requirements are handled before scoring. Exact skill evidence can come from any imported line while the number of resume lines sent to the embedding model stays capped at 160. An out-of-range bullet request now stops before the rewrite model, including phrasing such as “the 999th Experience bullet” or “bullet 999 in Experience.”
+
+The initial browser pass recorded one navigation timeout and one error-message expectation mismatch on a file with the wrong extension. The final serial rerun passed both. The live suite checks representative layouts, supported input limits, and local recovery. It does not measure arbitrary PDF fidelity, sustained traffic, or production latency.
+
 ## Five-minute recording guide
 
 1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.

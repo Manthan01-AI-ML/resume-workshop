@@ -197,10 +197,10 @@ PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "
 
 
 def qualification_lines(jd):
-    jd = "\n".join(jd.splitlines())
-    start = re.search(r"(?im)^[ \t]*(?:required|minimum) qualifications[ \t]*:?[ \t]*$", jd)
-    if not start:
-        lines = jd.splitlines()
+    lines = jd.splitlines()
+    start = next((index for index, line in enumerate(lines)
+                  if line.strip().casefold().rstrip(":") in REQUIRED_HEADINGS), None)
+    if start is None:
         bullets = [index for index, line in enumerate(lines) if BULLET.match(line)]
         headings = any(line.strip().casefold().rstrip(":") in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in lines)
         if len(bullets) >= 2 and not headings:
@@ -213,11 +213,11 @@ def qualification_lines(jd):
                     line += " " + following.strip()
                 yield line
             return
-        yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", jd)
+        yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", "\n".join(lines))
         return
     # Long postings have introductory and application material outside the qualifications.
     pending = ""
-    for raw in re.split(r"\n|(?<=\s)(?=[•●▪◦‣]\s)", jd[start.start():]):
+    for raw in re.split(r"\n|(?<=\s)(?=[•●▪◦‣]\s)", "\n".join(lines[start:])):
         line = " ".join(raw.split())
         if not line:
             continue
@@ -242,7 +242,7 @@ def qualification_lines(jd):
 
 
 def requirements(jd):
-    rows = []
+    rows = {}
     preferred = False
     for line in qualification_lines(jd):
         line = BULLET.sub("", line.strip(), count=1)
@@ -260,18 +260,22 @@ def requirements(jd):
         option = re.sub(r"^(experience (with|in)|proficiency in|knowledge of|familiarity with)\s+",
                         "", line, flags=re.I)
         options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
-        rows.append((line, options, preferred or bool(re.search(r"\b(preferred|nice.to.have|optional)\b", line, re.I))))
-    return rows[:18]
+        optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional)\b", line, re.I))
+        key = tuple(sorted(normalized(option) for option in options))
+        if key not in rows or (rows[key][2] and not optional):
+            rows[key] = (line, options, optional)
+    return list(rows.values())[:18]
 
 
 def match_jd(jd, baseline, facts, embed):
     rows = requirements(jd)
     if not rows:
         return [], None
-    evidence = [line.strip() for section in baseline for line in section["text"].splitlines() if line.strip()]
-    evidence = (evidence[:160] + facts)[:180]
+    resume_lines = [line.strip() for section in baseline for line in section["text"].splitlines() if line.strip()]
+    evidence = (resume_lines[:160] + facts)[:180]
     if not evidence:
         return [], None
+    exact_lines = [(line, f" {normalized(line)} ") for line in resume_lines + facts]
     vectors = embed(tuple(evidence))
     queries = embed(tuple(row[0] for row in rows))
     result = []
@@ -282,7 +286,8 @@ def match_jd(jd, baseline, facts, embed):
                                 for i, vector in enumerate(vectors)])
         for (label, alternatives, preferred), query in zip(rows, queries):
             points = index.query_points("resume", query=query, limit=3).points
-            exact = next((line for line in evidence if any(includes(line, item) for item in alternatives)), "")
+            terms = [f" {phrase} " for item in alternatives if (phrase := normalized(item))]
+            exact = next((line for line, normalized_line in exact_lines if any(term in normalized_line for term in terms)), "")
             nearest = next((evidence[point.id] for point in points
                             if point.score > .55 and len(set(words(label)) & set(words(evidence[point.id]))) >= 2), "")
             result.append({"requirement": label, "status": "Supported" if exact else
@@ -337,6 +342,22 @@ def choose_section(message, sections):
         if includes(message, tag):
             return next((i for i, section in enumerate(sections) if includes(section["title"], tag)), None)
     return None
+
+
+def requested_bullet(message, section):
+    names = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+    ordinals = "|".join(names)
+    label = re.escape(section)
+    match = re.search(rf"\b({ordinals}|\d+)(?:st|nd|rd|th)?\s+(?:(?:{label}|experience|skills|projects)\s+)?bullet\b",
+                      message, re.I)
+    if not match:
+        match = re.search(r"\bbullet\s*#?\s*(\d+)\b", message, re.I)
+    if not match:
+        return None
+    value = match[1].casefold()
+    if value in names:
+        return names.index(value) + 1
+    return int(value) if len(value) < 6 else 0
 
 
 class ResumeCoach:
@@ -429,14 +450,8 @@ class ResumeCoach:
                 targets = marked or list(range(len(lines)))
                 known = (original[section]["text"] if section < len(original) else "").splitlines()
                 focus = previous.get("focus", targets[0]) if using_preview else targets[0]
-                ordinal = re.search(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?:st|nd|rd|th)?\s+bullet\b", message, re.I)
-                if ordinal:
-                    value = ordinal[1].lower()
-                    ordinals = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
-                    if value in ordinals:
-                        number = ordinals.index(value) + 1
-                    else:
-                        number = int(value) if len(value) < 6 else 0
+                number = requested_bullet(message, current[section]["title"])
+                if number is not None:
                     focus = targets[number - 1] if 1 <= number <= len(targets) else -1
                 if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
@@ -444,7 +459,7 @@ class ResumeCoach:
                     result.answer += "Which part did you own, and what impact did you actually measure? Add only facts you can confirm."
                     result.needs_fact = True
                 else:
-                    if matches and not using_preview and not ordinal:
+                    if matches and not using_preview and number is None:
                         matched_lines = [item["evidence"] for item in matches if item["status"] == "Supported"]
                         focus = next((i for i in targets if lines[i] in matched_lines), focus)
                     source_lines = [line for line in known if BULLET.match(line)] if marked else known
@@ -482,7 +497,7 @@ class ResumeCoach:
                         if valid:
                             marker = BULLET.match(lines[focus])
                             lines[focus] = marker[0] + BULLET.sub("", draft.after, count=1) if marker else draft.after
-                            if matches and not using_preview and not ordinal and focus:
+                            if matches and not using_preview and number is None and focus:
                                 first = focus if marked else 0
                                 while first > 0 and BULLET.match(lines[first - 1]):
                                     first -= 1
