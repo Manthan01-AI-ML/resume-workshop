@@ -175,6 +175,7 @@ PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "
 
 
 def qualification_lines(jd):
+    jd = "\n".join(jd.splitlines())
     start = re.search(r"(?im)^[ \t]*(?:required|minimum) qualifications[ \t]*:?[ \t]*$", jd)
     if not start:
         yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", jd)

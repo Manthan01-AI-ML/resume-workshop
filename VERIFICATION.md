@@ -2,7 +2,7 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-Latest Desktop audit: **30 automated checks passed** against the local Firestore emulator. Fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
+Latest Desktop audit: **31 automated checks passed** against the local Firestore emulator. Fresh browser workflows passed from the Desktop checkout, including DOCX with live agents and PDF with candidate confirmation. Live HTTP checks also passed for the combined, company-led, JD-only and section-only routes. Tests with exact output assertions inject controlled specialist responses.
 
 ## Workspace and review UX
 
@@ -14,6 +14,7 @@ The browser run covered upload, both starter prompts, live JD matching, changed-
 |---|---|
 | PDF line wraps and role headings were being counted as distinct Experience bullets. | The local real-document run imported 13 marked bullets. An ordinal rewrite targeted one marked bullet, preserved its employer heading and was applied and reloaded as Version 2. A synthetic regression fixture covers wrapped lines and employer-local reordering. |
 | A pasted job PDF counted its introduction and company description as requirements. It also merged a bullet marker split across lines. | The qualifications parser recognized required and preferred sections and excluded the introduction, technology summary and application instructions. The live role file produced 9 required and 6 preferred rows. |
+| Browser form submission sent CRLF line endings, which caused the full JD heading detector to miss the qualifications sections. | Both LF and CRLF regression fixtures pass. A fresh browser submission of the actual JD produced 9 required and 6 preferred rows, and the approved resume edit saved and reloaded as Version 2. |
 
 Full-sentence coverage remains a conservative heuristic. Run the evidence rows against a focused technical checklist when reviewing the result. The percentage is not an ATS score or an estimate of hiring likelihood.
 

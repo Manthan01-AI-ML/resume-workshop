@@ -399,15 +399,17 @@ def test_pdf_wraps_stay_in_their_experience_bullet():
     ]
 
 
-def test_full_job_document_matches_qualifications_instead_of_intro():
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+def test_full_job_document_matches_qualifications_instead_of_intro(separator):
     from agents import requirements
 
-    rows = requirements(
+    jd = (
         "AI Engineer\nAbout this company\nWelcome to Example.\nRole Responsibilities\n"
         "● Build tools.\nRequired Qualifications\n● FastAPI or Flask\n"
         "● Worked with vector databases\n  and semantic search.\n"
         "Preferred Qualifications\n● Redis. ●\nLangSmith\nTech Stack\nPython / Firestore\nHow to Apply\nSend your CV."
     )
+    rows = requirements(jd.replace("\n", separator))
     assert [(label, preferred) for label, _, preferred in rows] == [
         ("FastAPI or Flask", False),
         ("Worked with vector databases and semantic search.", False),
