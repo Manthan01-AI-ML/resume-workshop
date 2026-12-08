@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Resume workshop</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 16px/1.55 system-ui, sans-serif;
+      --ink: #152c5b;
+      --muted: #5c6677;
+      --accent: #1570ef;
+      --accent-dark: #175cd3;
+      --paper: #fff;
+      --canvas: #f8fbfe;
+      --soft: #e7f0fd;
+      --soft-hover: #d1e9ff;
+      --line: #e5e7eb;
+      --control: #718096;
+      color: var(--ink);
+      background: var(--canvas);
+      scrollbar-color: var(--control) var(--canvas);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    ::selection { background: var(--soft-hover); color: var(--ink); }
+    a { color: var(--accent-dark); text-underline-offset: .2em; }
+    a:hover { color: var(--ink); }
+    .site-header { background: var(--paper); border-bottom: 1px solid var(--line); }
+    nav, main { max-width: 1280px; margin: 0 auto; padding-inline: clamp(1rem, 4vw, 3rem); }
+    nav { display: flex; justify-content: space-between; gap: 1rem; align-items: center; min-height: 4.5rem; }
+    nav a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+    .brand { gap: .65rem; color: var(--ink); font-weight: 650; letter-spacing: -.02em; text-decoration: none; }
+    .brand-mark {
+      display: grid; place-items: center; width: 1.85rem; height: 1.85rem;
+      border-radius: .38rem; background: var(--accent);
+    }
+    .brand-mark::after {
+      content: ""; width: .55rem; height: .75rem; border: 1.5px solid var(--paper); border-radius: 1px 3px 1px 1px;
+    }
+    main { padding-block: clamp(1.65rem, 5vw, 3rem) 4rem; }
+    h1, h2 { line-height: 1.15; margin: 0 0 .65rem; text-wrap: balance; }
+    h1 { font: 500 2.85rem/1.06 Georgia, serif; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    h2 { font-size: 1.12rem; letter-spacing: -.015em; }
+    p { margin: 0 0 .85rem; }
+    .meta { color: var(--muted); font-size: .875rem; }
+    .intro p { max-width: 63ch; }
+    .card { border: 1px solid var(--line); background: var(--paper); padding: 1.5rem; border-radius: .85rem; }
+    .actions, .history { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem .9rem; margin-top: .9rem; }
+    button, .button-link {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem;
+      padding: .48rem .9rem; border: 1px solid var(--accent); border-radius: .5rem;
+      background: var(--accent); color: #fff; font: 600 .9rem/1.3 system-ui, sans-serif; cursor: pointer;
+    }
+    button:hover, .button-link:hover { background: var(--accent-dark); color: #fff; }
+    button:disabled { cursor: wait; background: var(--soft); color: var(--muted); border-color: var(--line); }
+    .button-link { text-decoration: none; }
+    .subtle { background: transparent; color: var(--accent-dark); border-color: var(--control); }
+    .subtle:hover { background: var(--soft); color: var(--accent-dark); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    label { display: block; font-size: .9rem; font-weight: 650; margin-bottom: .4rem; }
+    input, textarea, select { font: inherit; max-width: 100%; caret-color: var(--accent); }
+    textarea, input[type=text], select {
+      display: block; width: 100%; padding: .65rem .75rem; border: 1px solid var(--control);
+      background: #fff; color: var(--ink); border-radius: .5rem;
+    }
+    textarea { min-height: 5.4rem; resize: vertical; }
+    textarea::placeholder, input::placeholder { color: var(--muted); }
+    .field { margin-top: .85rem; }
+    summary { cursor: pointer; color: var(--accent-dark); padding-block: .5rem; }
+    .landing {
+      display: grid; grid-template-columns: .95fr 1.05fr; border-radius: 1rem;
+      overflow: hidden; margin-top: 1.5rem;
+    }
+    .landing-intro {
+      display: grid; align-content: center; min-height: 21rem;
+      padding: 3rem; background: var(--ink); color: var(--paper);
+    }
+    .landing-intro h1 { max-width: 13ch; font-size: 3.35rem; }
+    .landing-intro p { max-width: 33ch; margin: .4rem 0 0; color: var(--soft-hover); }
+    .upload { display: grid; align-content: center; padding: 2.75rem; background: var(--paper); }
+    .upload h2 { margin-bottom: 1rem; }
+    .file-picker {
+      display: grid; justify-items: center; align-content: center; text-align: center;
+      min-height: 9.5rem; padding: 1rem; border: 1px dashed var(--accent); border-radius: .65rem;
+      background: var(--soft); cursor: pointer;
+    }
+    .file-picker:hover { background: var(--soft-hover); }
+    .file-picker:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .file-picker strong { font-size: .98rem; overflow-wrap: anywhere; }
+    .file-picker input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    .file-picker .meta { font-weight: 400; margin-top: .3rem; }
+    .upload button { width: 100%; margin-top: 1rem; }
+    .workspace {
+      display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+      gap: clamp(1rem, 2.5vw, 2rem); align-items: start; margin-top: 1.5rem;
+    }
+    .workspace > *, .comparison > * { min-width: 0; }
+    .workspace .document { grid-column: 2; }
+    .workspace.history-view .document { grid-column: 1 / -1; }
+    .jump { display: none; }
+    .document { background: var(--paper); border: 1px solid var(--line); border-radius: .85rem; }
+    .document > h2, .resume-section { padding: 1rem 1.25rem; }
+    .document > h2 { margin: 0; padding-bottom: .85rem; }
+    .resume-section { border-top: 1px solid var(--line); }
+    .resume-section:last-child { padding-bottom: 1.25rem; }
+    .resume-section textarea { field-sizing: content; max-height: 15rem; }
+    .history a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+    .history [aria-current] { color: var(--ink); font-weight: 700; text-decoration: none; }
+    .chat-log { max-height: clamp(9rem, 100dvh - 33rem, 23rem); overflow-y: auto; margin-block: .9rem; }
+    .message { padding: .9rem 0; border-bottom: 1px solid var(--line); }
+    .message:first-child { padding-top: 0; }
+    .message > :last-child, .comparison p, .resume-section > :last-child { margin-bottom: 0; }
+    .user-message { padding: .75rem .85rem; background: var(--soft); border-radius: .55rem; }
+    .message ul { margin: 0 0 .55rem; padding-left: 1.15rem; }
+    .message details { font-size: .9rem; overflow-wrap: anywhere; }
+    .chat-options { border-top: 1px solid var(--line); }
+    .composer .actions { justify-content: flex-end; }
+    .copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
+    .comparison .version-copy { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .55rem; }
+    .after { background: var(--soft); }
+    .review, .error-page { max-width: 960px; }
+    .outcome { margin-top: 1rem; }
+    [role="alert"] { background: #fff2ec; color: #743b27; border-color: #d9a28d; }
+    @media (max-width: 760px) {
+      h1 { font-size: 2.35rem; }
+      nav { min-height: 3.65rem; }
+      .card { padding: 1rem; }
+      .landing, .workspace { grid-template-columns: minmax(0, 1fr); margin-top: .5rem; }
+      .landing-intro { min-height: 0; padding: 1.45rem; }
+      .landing-intro h1 { font-size: 2.45rem; }
+      .upload { padding: 1.35rem; }
+      .file-picker { min-height: 7.5rem; }
+      .workspace .document { grid-column: 1; }
+      .chat-log { max-height: 15rem; }
+      .jump { display: flex; gap: 1.25rem; margin-block: .5rem .75rem; }
+      .jump a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+    }
+    @media (max-width: 520px) { .comparison { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+<header class="site-header">
+  <nav aria-label="Workshop">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Resume workshop</a>
+    {% if proposal or (resume_id and version != current) %}<a href="/resumes/{{ resume_id }}">Current resume</a>
+    {% elif resume_id %}<a href="/">New resume</a>{% endif %}
+  </nav>
+</header>
+<main{% if proposal %} class="review"{% elif error %} class="error-page"{% endif %}>
+  {% if error %}
+    <h1>That action needs another try</h1>
+    <p class="card" role="alert">{{ error }}</p>
+    <a href="{{ back if back != '/resumes' else '/' }}">Go back</a>
+  {% elif proposal %}
+    <p class="meta">Preview from version {{ proposal.base }}</p>
+    <h1>{{ proposal.title }}</h1>
+    <div class="comparison">
+      <section class="card"><h2>Before</h2><p class="copy">{{ proposal.before }}</p></section>
+      <section class="card after"><h2>After</h2><p class="copy">{{ proposal.after }}</p></section>
+    </div>
+    {% if proposal.source %}
+      <section class="card"><h2>Why this changed</h2>
+        <p>{{ proposal.reason }}</p>
+        <p class="copy"><strong>Original evidence</strong><br>{{ proposal.source }}</p>
+        {% if proposal.confirmed_facts %}
+          <p><strong>Candidate confirmations</strong></p>
+          <ul>{% for fact in proposal.confirmed_facts %}<li>{{ fact }}</li>{% endfor %}</ul>
+        {% endif %}
+      </section>
+    {% endif %}
+    {% if proposal.applied is defined %}
+      <p class="card outcome" role="status">Saved as version {{ proposal.applied }}.</p>
+    {% elif stale %}
+      <p class="card outcome" role="alert">The resume or target job changed. Open the current resume to make a fresh preview.</p>
+    {% else %}
+      <form class="actions" method="post" action="/resumes/{{ resume_id }}/proposals/{{ proposal_id }}/apply">
+        <button data-pending="Applying edit…">Apply edit</button>
+        <a href="/resumes/{{ resume_id }}">Back without applying</a>
+      </form>
+    {% endif %}
+  {% elif sections %}
+    <div class="intro">
+      <h1>{{ filename }}</h1>
+      <p class="meta">Version {{ version }}{% if version == current %} · Current{% endif %}</p>
+    </div>
+    {% if current > 1 %}
+      <div class="history" aria-label="Version history">
+        {% for number in range(1, current + 1) %}
+          <a href="/resumes/{{ resume_id }}?version={{ number }}"{% if number == version %} aria-current="page"{% endif %}>Version {{ number }}</a>
+        {% endfor %}
+        {% if version > 1 %}
+          <a href="/resumes/{{ resume_id }}?version={{ version }}&amp;compare={{ version - 1 }}">Compare with version {{ version - 1 }}</a>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if changes is not none %}
+      <section class="card outcome">
+        <h2>Version {{ compare }} to {{ version }}</h2>
+        {% for title, before, after in changes %}
+          <p><strong>{{ title }}</strong></p>
+          <div class="comparison">
+            <section class="version-copy"><h2>Before</h2><p class="copy">{{ before }}</p></section>
+            <section class="version-copy after"><h2>After</h2><p class="copy">{{ after }}</p></section>
+          </div>
+        {% else %}
+          <p>These versions contain the same section text.</p>
+        {% endfor %}
+      </section>
+    {% endif %}
+    {% if version == current %}<div class="jump"><a href="#message">Write a message</a><a href="#document">Resume sections</a></div>{% endif %}
+    <div class="workspace{% if version != current %} history-view{% endif %}">
+    {% if version == current %}
+      <section class="card" id="conversation" aria-labelledby="chat-heading">
+        <h2 id="chat-heading">Resume chat</h2>
+        <div class="chat-log" data-chat-log>
+        {% for turn in turns %}
+          {% set is_current = turn.job_revision == job.get("job_revision", 0) and turn.base == current %}
+          <article class="message">
+            <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
+            {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
+            <p><strong>Assistant</strong><br>{{ turn.answer }}</p>
+            {% if turn.agents %}<p class="meta">{{ turn.agents | join(' · ') }}</p>{% endif %}
+            {% if turn.score is not none %}
+              <p><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current %} · Previous context{% endif %}</p>
+            {% endif %}
+            {% if turn.matches %}
+              <details><summary>Requirement evidence</summary><ul>
+                {% for item in turn.matches %}
+                  <li><strong>{{ item.status }}</strong> · {{ item.requirement }}{% if item.preferred %} (preferred){% endif %}
+                    {% if item.evidence %}<br>{{ item.evidence }}{% endif %}</li>
+                {% endfor %}
+              </ul></details>
+            {% endif %}
+            {% if turn.sources %}
+              <details open><summary>Company sources</summary><ul>
+                {% for item in turn.sources %}<li><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></li>{% endfor %}
+              </ul></details>
+            {% endif %}
+            {% if turn.proposal %}
+              <p class="actions"><a class="button-link subtle" href="/resumes/{{ resume_id }}/proposals/{{ turn.proposal }}">Review {% if not is_current %}previous {% endif %}proposal</a></p>
+            {% endif %}
+            <p class="meta">{{ turn.metrics.elapsed_ms }} ms · {{ turn.metrics.model_calls }} model calls
+              {% if turn.metrics.input_tokens is defined %} · {{ turn.metrics.input_tokens }} input / {{ turn.metrics.output_tokens }} output tokens{% endif %}</p>
+          </article>
+        {% else %}
+          <p class="meta">Ask for a rewrite or add a job description to see which requirements your resume covers.</p>
+        {% endfor %}
+        </div>
+        <form class="composer" method="post" action="/resumes/{{ resume_id }}/chat">
+          <div class="field">
+            <label for="message">Message</label>
+            <textarea id="message" name="message" rows="3" maxlength="15000" required placeholder="Improve my experience for this job, or shorten a bullet."></textarea>
+          </div>
+          <details class="field chat-options">
+            <summary>Job details and confirmed facts</summary>
+            <div class="field"><label for="company">Company</label><input id="company" name="company" type="text" maxlength="100" value="{{ job.get('company', '') }}"></div>
+            <div class="field"><label for="jd">Job description</label><textarea id="jd" name="jd" rows="3" maxlength="12000">{{ job.get('jd', '') }}</textarea></div>
+            <div class="field"><label for="section">Section</label><select id="section" name="section">
+              <option value="">Choose from the conversation</option>
+              {% for section in sections %}<option value="{{ loop.index0 }}">{{ section.title }}</option>{% endfor %}
+            </select></div>
+            <div class="field"><label for="confirmed">Confirmed fact</label><input id="confirmed" name="confirmed" type="text" maxlength="500" placeholder="I owned the rollback plan."></div>
+          </details>
+          <div class="actions"><button data-pending="Working on your request…">Send message</button></div>
+        </form>
+      </section>
+    {% endif %}
+    <section id="document" class="document" aria-labelledby="document-heading">
+    <h2 id="document-heading">Resume sections</h2>
+    {% for section in sections %}
+      <section class="resume-section">
+        <h2>{{ section.title }}</h2>
+        {% if version == current %}
+          <form method="post" action="/resumes/{{ resume_id }}/preview">
+            <input type="hidden" name="base" value="{{ current }}">
+            <input type="hidden" name="section" value="{{ loop.index0 }}">
+            <textarea name="text" aria-label="{{ section.title }} text" rows="4" maxlength="30000" required>{{ section.text }}</textarea>
+            <div class="actions"><button class="subtle" data-pending="Preparing preview…">Preview {{ section.title }} edit</button></div>
+          </form>
+        {% else %}
+          <p class="copy">{{ section.text }}</p>
+        {% endif %}
+      </section>
+    {% endfor %}
+    </section>
+    </div>
+  {% else %}
+    <div class="landing">
+      <div class="landing-intro">
+        <h1>Start with your resume.</h1>
+        <p>Tailor it to a role, see the evidence behind each suggestion, and choose which edits to keep.</p>
+      </div>
+      <form class="upload" method="post" action="/resumes" enctype="multipart/form-data">
+        <h2>Import a resume</h2>
+        <label class="file-picker" for="resume-file">
+          <input id="resume-file" name="file" type="file" accept=".pdf,.docx" aria-label="Resume file" aria-describedby="file-note" required>
+          <strong id="file-name">Choose a file</strong>
+          <span class="meta" id="file-note">PDF or DOCX · Up to 4 MB</span>
+        </label>
+        <button data-pending="Importing resume…">Upload resume</button>
+      </form>
+    </div>
+  {% endif %}
+</main>
+<script>
+  const file = document.querySelector('#resume-file');
+  if (file) {
+    file.addEventListener('change', () => {
+      document.querySelector('#file-name').textContent = file.files[0]?.name ?? 'Choose a file';
+    });
+  }
+  const chatLog = document.querySelector('[data-chat-log]');
+  if (chatLog && location.hash === '#conversation') chatLog.scrollTop = chatLog.scrollHeight;
+
+  document.addEventListener('submit', (event) => {
+    const button = event.submitter;
+    if (!button?.dataset.pending) return;
+    button.dataset.original = button.textContent;
+    button.textContent = button.dataset.pending;
+    button.disabled = true;
+  });
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('[data-original]').forEach((button) => {
+      button.textContent = button.dataset.original;
+      button.disabled = false;
+      delete button.dataset.original;
+    });
+  });
+</script>
+</body>
+</html>

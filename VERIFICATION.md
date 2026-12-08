@@ -1,0 +1,48 @@
+# Careerflow assignment verification
+
+Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
+
+Final re-test: **17 automated checks passed** against the local Firestore emulator and **two fresh browser workflows passed**. The browser runs used the real local model and company connector. Tests with exact output assertions inject controlled specialist responses.
+
+## Assignment requirements
+
+| Requirement | Observed evidence |
+|---|---|
+| PDF and DOCX import | Both formats were uploaded in the browser. The same edit, preview, Apply and reload workflow worked on each. |
+| Conversational router and coordination | A live request to research Stripe, match a JD and rewrite Experience listed all three specialists and produced a preview. Separate live requests verified the company-led edit, JD-only analysis and section-only rewrite. |
+| Company Research & Optimization | The live turn returned Stripe's public careers board and relevant role links. The research is passed to the rewrite as context. Company searches without a matching board support a clear unavailable result, or broader lookup when Tavily is configured. |
+| Job Description Matching | Live Qdrant retrieval found evidence for FastAPI and Python. Kubernetes was an evidence gap. The fixed rubric returned 67% for three required items, treating FastAPI or Flask as one item. The service can move a later relevant bullet up within the requested section. |
+| Section Enhancement and rationale | The local model changed “Supported a FastAPI rollout by reviewing logs” to “Reviewed logs for a FastAPI rollout.” The before/after preview included the original evidence. The other Experience bullet and the Skills section were preserved. |
+| Clarification and follow-up | In a live browser run, the app asked which part the candidate owned and whether impact was measured. “I owned the rollback plan” produced a scoped proposal. That proposal was applied. A controlled-model test verified that “Shorten that” uses the proposed bullet while retaining the original as evidence. |
+| Persistence and bonus comparison | Applying the edit produced Version 2. Reload restored chat and saved content. The comparison rendered Version 1 and Version 2 side by side. |
+| Required technologies | Browser runs exercised FastAPI, LangChain, local LLM, Firestore Emulator and Qdrant. The live run also used the public Greenhouse API. |
+
+## Failure cases
+
+| Case | Expected and observed behavior |
+|---|---|
+| Two-column source | Synthetic test kept the Experience bullet under its employer and Python/Firestore under Skills. Arbitrary layouts remain reviewable in the editor. |
+| Image-only and missing text | OCR recovered an editable Experience section from a scanned fixture. The test allows OCR character misreads and checks the recovered structure. A blank second page produced a page-specific error. Invalid DOCX and blank edits were rejected. |
+| Untrusted content and out-of-scope output | The model receives delimited source data and has no tools or save permissions. A controlled multiline model output that attempted to introduce another section produced no proposal and left the active version unchanged. Broad prompt-injection resistance was not benchmarked. |
+| Missing JD or bullet | A JD match request without the JD and an out-of-range bullet reference each returned a specific clarification with no proposal. |
+| Unsupported claims | Automated checks rejected invented metrics and broader ownership. The live clarification inserted only the candidate-confirmed ownership statement. These checks cover common patterns and cannot verify every semantic claim. |
+| Research outage | A simulated timeout returned a labeled JD-only result and a scoped proposal. The connector received company and role fields only. |
+| Job switch or concurrent preview | Tests rejected Apply after a job revision changed and after another proposal created a newer resume version. |
+| Duplicate Apply | A second Apply redirected to the saved result and did not create Version 3. |
+
+## Measured examples
+
+- Final combined browser turn with company research, JD retrieval and one local model rewrite took **2,375 ms**, with **587 input tokens and 32 output tokens**.
+- A fresh combined HTTP run took **1,016 ms**, with **585 input tokens and 32 output tokens**. The runs used different conditions and are individual examples.
+- The ownership clarification was issued with **zero model calls**. An explicit candidate confirmation can be carried into a proposal without a second generative call.
+- These are local observations. Hosted service cost, concurrent traffic, and production latency were not measured.
+
+## Five-minute recording guide
+
+1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.
+2. **0:45–2:00** Run the combined example in the README. Show hiring sources, the rubric and the evidence gap.
+3. **2:00–3:10** Review evidence and diff, Apply, reload, and compare versions. Show the separate ownership clarification if time permits.
+4. **3:10–4:25** Trace `app.py` → `agents.py` → `storage.py`. Explain why the model cannot write a resume version.
+5. **4:25–5:00** Show the stale Apply or timeout result and the measured trade-off.
+
+**Submission remaining.** Record the five-minute walkthrough and include the full AI chat/prompt traces with the disclosure in the README. The app and emulator were run locally. Login, cloud deployment, load testing and complex arbitrary resume layouts remain outside the verified scope.

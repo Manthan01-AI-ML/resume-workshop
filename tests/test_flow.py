@@ -1,0 +1,269 @@
+from io import BytesIO
+import os
+import re
+
+from docx import Document
+from fastapi.testclient import TestClient
+from google.cloud.firestore import Client
+import pymupdf
+import pytest
+
+from app import create_app
+
+
+def resume_file(extension):
+    if extension == "pdf":
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((60, 60), "Avery Example\nExperience\nSupported a FastAPI rollout.\nSkills\nPython")
+            return document.tobytes()
+    document = Document()
+    for line in ("Avery Example", "Experience", "Supported a FastAPI rollout.", "Skills", "Python"):
+        document.add_paragraph(line)
+    stream = BytesIO()
+    document.save(stream)
+    return stream.getvalue()
+
+
+@pytest.fixture
+def browser():
+    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
+        pytest.fail("Set FIRESTORE_EMULATOR_HOST to the local emulator before running these tests.")
+    return TestClient(create_app(Client(project="demo-careerflow-test")), follow_redirects=False)
+
+
+def upload(browser, extension="pdf"):
+    response = browser.post("/resumes", files={"file": (f"resume.{extension}", resume_file(extension))})
+    assert response.status_code == 303
+    return response.headers["location"]
+
+
+def preview(browser, path, text="Contributed to a FastAPI rollout.", base="1"):
+    response = browser.post(f"{path}/preview", data={"base": base, "section": "1", "text": text})
+    assert response.status_code == 303
+    return response.headers["location"]
+
+
+@pytest.mark.parametrize("extension", ["pdf", "docx"])
+def test_upload_preview_apply_reload(browser, extension):
+    path = upload(browser, extension)
+    assert "Supported a FastAPI rollout." in browser.get(path).text
+    proposal = preview(browser, path)
+    response = browser.get(proposal)
+    assert "Supported a FastAPI rollout." in response.text
+    assert "Contributed to a FastAPI rollout." in response.text
+    assert "Contributed to a FastAPI rollout." not in browser.get(path).text
+    assert browser.post(f"{proposal}/apply").headers["location"] == path
+    reloaded = browser.get(path).text
+    assert "Contributed to a FastAPI rollout." in reloaded
+    assert "Version 2" in reloaded
+    assert "Python" in reloaded
+    assert "Supported a FastAPI rollout." in browser.get(f"{path}?version=1").text
+
+
+def test_stale_proposal_cannot_overwrite_a_newer_version(browser):
+    path = upload(browser)
+    first = preview(browser, path)
+    stale = preview(browser, path, "Reviewed a FastAPI rollout.")
+    assert browser.post(f"{first}/apply").status_code == 303
+    assert browser.post(f"{stale}/apply").status_code == 409
+    assert "Reviewed a FastAPI rollout." not in browser.get(path).text
+
+
+def test_apply_retry_returns_the_same_saved_version(browser):
+    path = upload(browser)
+    proposal = preview(browser, path)
+    assert browser.post(f"{proposal}/apply").status_code == 303
+    assert browser.post(f"{proposal}/apply").status_code == 303
+    assert browser.get(f"{path}?version=3").status_code == 404
+
+
+def test_unreadable_pdf_page_is_identified(browser):
+    with pymupdf.open(stream=resume_file("pdf"), filetype="pdf") as document:
+        document.new_page()
+        response = browser.post("/resumes", files={"file": ("mixed.pdf", document.tobytes())})
+    assert response.status_code == 422
+    assert re.search(r"page 2", response.text, re.I)
+
+
+def test_bad_upload_and_empty_edit_are_rejected(browser):
+    response = browser.post("/resumes", files={"file": ("bad.docx", b"not a Word file")})
+    assert response.status_code == 422
+    path = upload(browser)
+    response = browser.post(f"{path}/preview", data={"base": "1", "section": "1", "text": "   "})
+    assert response.status_code == 422
+
+
+def test_combined_chat_and_job_switch(browser):
+    from agents import ResumeCoach
+
+    def model(schema, task, **_):
+        assert schema.__name__ == "Rewrite"
+        return schema(after="Contributed to the FastAPI rollout.", reason="Leads with the relevant framework.")
+
+    def vectors(texts):
+        return [[float("fastapi" in text.lower()), 1.0] for text in texts]
+
+    coach = ResumeCoach(model=model, embed=vectors, search=lambda company, role: [{
+        "title": "Company jobs", "url": "https://example.com/careers",
+        "text": "Backend engineers work with API infrastructure.",
+    }])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    response = client.post(f"{path}/chat", data={
+        "message": "Research the company and tailor my experience to this JD",
+        "company": "Example", "jd": "FastAPI or Flask\nKubernetes", "section": "1",
+    })
+    assert response.status_code == 303
+    page = client.get(path).text
+    assert "50%" in page and "Company jobs" in page and "Kubernetes" in page
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)"', page).group(1)
+    assert "Contributed to the FastAPI rollout." in client.get(proposal).text
+    client.post(f"{path}/chat", data={"message": "How well do I match?", "jd": "Python"})
+    assert client.post(f"{proposal}/apply").status_code == 409
+
+
+def test_unsupported_ownership_and_metrics_do_not_become_suggestions():
+    from agents import Draft, verify_draft
+
+    unsupported = Draft("Owned deployment and reduced latency by 25%.", "", "Supported deployment.")
+    assert not verify_draft(unsupported, [])
+    confirmed = Draft("Owned the rollback plan.", "", "Supported deployment.")
+    assert verify_draft(confirmed, ["I owned the rollback plan."])
+    too_broad = Draft("Owned deployment using the rollback plan.", "", "Supported deployment.")
+    assert not verify_draft(too_broad, ["I owned the rollback plan."])
+
+
+def test_two_columns_preserve_the_sections(browser):
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((45, 80), "Experience\nNorthwind\nBuilt a FastAPI service.")
+        page.insert_text((345, 88), "Skills\nPython\nFirestore")
+        pdf = document.tobytes()
+    reply = browser.post("/resumes", files={"file": ("two-columns.pdf", pdf)})
+    page = browser.get(reply.headers["location"]).text
+    assert re.search(r'aria-label="Experience text"[^>]+>Northwind\s+Built a FastAPI service\.', page)
+    assert re.search(r'aria-label="Skills text"[^>]+>Python\s+Firestore', page)
+
+
+def test_image_only_page_uses_ocr(browser):
+    with pymupdf.open() as source, pymupdf.open() as scanned:
+        page = source.new_page()
+        page.insert_text((60, 85), "Avery Example\nExperience\nBuilt a FastAPI service.", fontsize=18)
+        image = page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
+        destination = scanned.new_page()
+        destination.insert_image(destination.rect, stream=image)
+        reply = browser.post("/resumes", files={"file": ("scan.pdf", scanned.tobytes())})
+    assert reply.status_code == 303
+    page = browser.get(reply.headers["location"]).text
+    assert 'aria-label="Experience text"' in page
+    assert re.search(r"Built a FastAP\w service", page, re.I), page
+
+
+def test_clarification_then_follow_up_carries_the_confirmed_fact():
+    from agents import ResumeCoach
+
+    observed = []
+
+    def model(schema, task, **data):
+        observed.append(data)
+        return schema(after="Owned the rollback plan.", reason="Keeps the confirmed contribution.")
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
+                        follow_redirects=False)
+    path = upload(client)
+    client.post(f"{path}/chat", data={"message": "Make my experience more senior and quantify it"})
+    assert "Which part did you own" in client.get(path).text
+    assert observed == []
+    client.post(f"{path}/chat", data={"message": "I owned the rollback plan."})
+    page = client.get(path).text
+    assert "Candidate confirmation" in page
+    preview = re.search(r'href="([^"]+/proposals/[^"]+)"', page).group(1)
+    assert "Owned the rollback plan." in client.get(preview).text
+    client.post(f"{path}/chat", data={"message": "Shorten that"})
+    assert observed[0]["bullet"] == "Supported a FastAPI rollout. Owned the rollback plan."
+    assert observed[0]["source"] == "Supported a FastAPI rollout."
+
+
+def test_company_timeout_returns_jd_only_without_leaking_resume_text():
+    import httpx
+    from agents import ResumeCoach
+
+    def search(company, role):
+        assert company == "Example"
+        assert role == "engineering"
+        raise httpx.ReadTimeout("Fixture timeout")
+
+    def model(schema, task, **data):
+        assert data["company"] == []
+        return schema(after="Contributed to a FastAPI rollout.", reason="Preserves the existing experience.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts], search=search)
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    client.post(f"{path}/chat", data={"message": "Research Example and tailor my experience for this JD",
+                                     "jd": "FastAPI", "section": "1"})
+    page = client.get(path).text
+    assert "Company research was unavailable. This is based on the JD." in page
+    assert "100% JD evidence coverage" in page
+    assert "Review proposal" in page
+
+
+def test_company_name_stops_at_sentence_boundary():
+    from agents import target_company
+
+    assert target_company("Optimize my resume for Stripe. Improve my experience.") == "Stripe"
+    assert target_company("Research Careerflow.ai and optimize my resume.") == "Careerflow.ai"
+
+
+def test_model_cannot_expand_a_bullet_edit_into_another_section():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        return schema(after="Supported the rollout.\nEducation\nExample degree.", reason="Fixture output.")
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
+                        follow_redirects=False)
+    path = upload(client)
+    assert client.post(f"{path}/chat", data={"message": "Improve my experience"}).status_code == 303
+    page = client.get(path).text
+    assert "I could not ground that edit" in page
+    assert "Example degree" not in page and "Review proposal" not in page
+    assert "Version 1" in page and "Supported a FastAPI rollout." in page
+
+
+def test_jd_matching_moves_a_later_relevant_bullet_up():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        assert data["source"] == "Supported a FastAPI rollout."
+        return schema(after="Helped roll out a FastAPI service.", reason="Highlights the matching skill.")
+
+    coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    document = Document()
+    for line in ("Experience", "Wrote onboarding documentation.", "Supported a FastAPI rollout.", "Skills", "Python"):
+        document.add_paragraph(line)
+    payload = BytesIO()
+    document.save(payload)
+    uploaded = client.post("/resumes", files={"file": ("ordering.docx", payload.getvalue())})
+    path = uploaded.headers["location"]
+    client.post(f"{path}/chat", data={"message": "Tailor my experience to this JD", "jd": "FastAPI"})
+    page = client.get(path).text
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)"', page).group(1)
+    assert client.post(f"{proposal}/apply").status_code == 303
+    page = client.get(path).text
+    assert re.search(r'aria-label="Experience text"[^>]+>Helped roll out a FastAPI service\.\s+Wrote onboarding documentation\.', page)
+    assert re.search(r'aria-label="Skills text"[^>]+>Python', page)
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("How well does my resume match this JD?", "Paste the job description"),
+    ("Shorten the second bullet in my experience", "I could not find that bullet"),
+])
+def test_missing_context_returns_a_specific_question(browser, message, expected):
+    path = upload(browser)
+    assert browser.post(f"{path}/chat", data={"message": message}).status_code == 303
+    page = browser.get(path).text
+    assert expected in page
+    assert "Review proposal" not in page

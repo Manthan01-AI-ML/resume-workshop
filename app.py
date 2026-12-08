@@ -1,0 +1,201 @@
+import os
+import re
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from google.api_core.exceptions import GoogleAPICallError
+from google.cloud import firestore
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from agents import ResumeCoach, choose_section, target_company
+from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, parse_resume
+from storage import apply_proposal, create_resume, read, resume_version, update_job
+
+templates = Jinja2Templates(directory=Path(__file__).parent)
+
+
+def recent_turns(resume, count=18):
+    query = resume.collection("turns").order_by("created", direction=firestore.Query.DESCENDING).limit(count)
+    return [snapshot.to_dict() for snapshot in query.stream()]
+
+
+def create_app(db=None, coach=None):
+    if db is None:
+        db = firestore.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT", "demo-careerflow"))
+    if coach is None:
+        coach = ResumeCoach()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    def render(request, status=200, **context):
+        return templates.TemplateResponse(request, "resume.html", context, status_code=status)
+
+    @app.exception_handler(StarletteHTTPException)
+    def show_error(request, error):
+        return render(request, error.status_code, error=error.detail,
+                      back=request.url.path.split("/proposals/")[0].removesuffix("/preview"))
+
+    @app.exception_handler(GoogleAPICallError)
+    def database_error(request, _error):
+        return render(request, 503, error="Storage is unavailable. Retry when it reconnects.",
+                      back=request.url.path.removesuffix("/apply").removesuffix("/preview"))
+
+    @app.get("/")
+    def home(request: Request):
+        return render(request)
+
+    @app.post("/resumes")
+    def upload(file: UploadFile):
+        try:
+            data = file.file.read(MAX_UPLOAD + 1)
+            sections = parse_resume(file.filename or "", data)
+        except ResumeImportError as error:
+            raise HTTPException(422, str(error)) from error
+        filename = Path(file.filename.replace("\\", "/")).name[:160]
+        resume_id = create_resume(db, filename, sections)
+        return RedirectResponse(f"/resumes/{resume_id}", status_code=303)
+
+    @app.get("/resumes/{resume_id}")
+    def view_resume(request: Request, resume_id: UUID, version: int | None = None, compare: int | None = None):
+        resume = db.collection("resumes").document(resume_id.hex)
+        state = read(resume)
+        current = state["active"]
+        selected = current if version is None else version
+        if not 1 <= selected <= current:
+            raise HTTPException(404, "This resume version could not be found.")
+        sections = read(resume_version(resume, selected))["sections"]
+        changes = None
+        if compare is not None:
+            if not 1 <= compare <= current:
+                raise HTTPException(404, "This comparison version could not be found.")
+            older = read(resume_version(resume, compare))["sections"]
+            changes = [(item["title"], previous["text"], item["text"])
+                       for previous, item in zip(older, sections) if previous["text"] != item["text"]]
+        return render(request, resume_id=resume.id, filename=state["filename"],
+                      current=current, version=selected, sections=sections, changes=changes, compare=compare,
+                      job=state, turns=reversed(recent_turns(resume)))
+
+    @app.post("/resumes/{resume_id}/preview")
+    def preview(resume_id: UUID, base: int = Form(), section: int = Form(), text: str = Form()):
+        resume = db.collection("resumes").document(resume_id.hex)
+        state = read(resume)
+        if state["active"] != base:
+            raise HTTPException(409, "A newer version was saved. Open it and try the edit again.")
+        sections = read(resume_version(resume, base))["sections"]
+        if not 0 <= section < len(sections):
+            raise HTTPException(422, "Choose a section from this resume.")
+        before = sections[section]["text"]
+        text = text.replace("\r\n", "\n").strip()
+        total = sum(len(item["text"]) for item in sections) - len(before) + len(text)
+        if not text or total > MAX_TEXT:
+            raise HTTPException(422, "Enter section text and keep the resume under 30,000 characters.")
+        if text == before:
+            raise HTTPException(422, "Change the section text before previewing.")
+        proposal_id = uuid4().hex
+        resume.collection("proposals").document(proposal_id).create({
+            "base": base, "section": section, "title": sections[section]["title"],
+            "before": before, "after": text, "job_revision": state.get("job_revision", 0),
+        })
+        return RedirectResponse(f"/resumes/{resume.id}/proposals/{proposal_id}", status_code=303)
+
+    @app.post("/resumes/{resume_id}/chat")
+    def chat(resume_id: UUID, message: str = Form(max_length=15000), company: str | None = Form(None, max_length=100),
+             jd: str | None = Form(None, max_length=12000), section: str = Form("", max_length=12),
+             confirmed: str = Form("", max_length=500)):
+        resume = db.collection("resumes").document(resume_id.hex)
+        message, confirmed = message.strip(), confirmed.strip()
+        if not message:
+            raise HTTPException(422, "Enter a message before sending.")
+        pasted = re.split(r"\n\s*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
+        if len(pasted) == 2 and pasted[1].strip():
+            message, jd = pasted[0].strip() or "Match this job description", pasted[1]
+        if jd is not None and len(jd) > 12000:
+            raise HTTPException(422, "Keep the job description under 12,000 characters.")
+        inferred_company = target_company(message)
+        company = inferred_company or (company.strip() if company is not None else None)
+        state = update_job(db.transaction(), resume, company, jd.strip() if jd is not None else None)
+        base, revision = state["active"], state.get("job_revision", 0)
+        sections = read(resume_version(resume, base))["sections"]
+        baseline = read(resume_version(resume, 1))["sections"]
+        turns = recent_turns(resume)
+        previous = None
+        for turn in turns:
+            if turn.get("proposal") and turn.get("job_revision", 0) == revision:
+                candidate = read(resume.collection("proposals").document(turn["proposal"]))
+                if candidate["base"] == base and "applied" not in candidate:
+                    previous = candidate
+                break
+        if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
+            raise HTTPException(422, "Choose a section from this resume.")
+        selected = int(section) if section else choose_section(message, sections)
+        if selected is None and previous:
+            selected = previous["section"]
+        if selected is None and turns and turns[0].get("job_revision", 0) == revision:
+            selected = turns[0].get("section")
+        if selected is None and re.search(r"\b(tailor|optimi[sz]e)\b", message, re.I):
+            selected = choose_section("experience", sections)
+        reply_to_question = bool(turns and turns[0].get("needs_fact") and
+                                 turns[0].get("job_revision") == revision and turns[0].get("base") == base)
+        if (not confirmed and reply_to_question and len(message) <= 500
+                and re.match(r"^(yes[, ]+)?I\s+(owned|led|managed|built|measured|contributed|supported|did|was|helped)\b", message, re.I)):
+            confirmed = message
+        if confirmed and selected is None:
+            raise HTTPException(422, "Choose the section this confirmed fact belongs to.")
+        facts = [turn["confirmed"] for turn in turns
+                 if turn.get("confirmed") and turn.get("section") == selected and selected is not None]
+        match_facts = [turn["confirmed"] for turn in turns if turn.get("confirmed")]
+        request_text = message
+        if confirmed:
+            facts.insert(0, confirmed)
+            match_facts.insert(0, confirmed)
+            if reply_to_question:
+                request_text = "Use the confirmed fact in the requested edit" + (" and check the JD" if state.get("jd") else "")
+        result, metrics = coach.respond(request_text, state.get("company", ""), state.get("jd", ""),
+                                        selected, sections, baseline, facts[:8], previous, match_facts[:12],
+                                        confirmed)
+        data = {
+            "message": message, "answer": result.answer, "agents": result.agents,
+            "sources": result.sources, "matches": result.matches, "score": result.score,
+            "company": state.get("company", ""), "job_revision": revision, "base": base,
+            "section": selected, "confirmed": confirmed, "metrics": metrics,
+            "needs_fact": result.needs_fact,
+            "created": firestore.SERVER_TIMESTAMP,
+        }
+        batch = db.batch()
+        if result.draft and selected is not None:
+            after = result.draft.after
+            before = sections[selected]["text"]
+            if sum(len(item["text"]) for item in sections) - len(before) + len(after) > MAX_TEXT:
+                data["answer"] = "The proposal would exceed the resume length limit."
+            else:
+                reference = resume.collection("proposals").document(uuid4().hex)
+                data["proposal"] = reference.id
+                batch.create(reference, {
+                    "base": base, "job_revision": revision, "section": selected,
+                    "title": sections[selected]["title"], "before": before, "after": after,
+                    "reason": result.draft.reason, "source": result.draft.source,
+                    "confirmed_facts": facts[:8], "focus": result.focus,
+                })
+        batch.create(resume.collection("turns").document(), data)
+        batch.commit()
+        return RedirectResponse(f"/resumes/{resume.id}#conversation", status_code=303)
+
+    @app.get("/resumes/{resume_id}/proposals/{proposal_id}")
+    def proposal(request: Request, resume_id: UUID, proposal_id: UUID):
+        resume = db.collection("resumes").document(resume_id.hex)
+        change = read(resume.collection("proposals").document(proposal_id.hex))
+        state = read(resume)
+        stale = state["active"] != change["base"] or state.get("job_revision", 0) != change.get("job_revision", 0)
+        return render(request, proposal=change, proposal_id=proposal_id.hex,
+                      resume_id=resume.id, stale=stale)
+
+    @app.post("/resumes/{resume_id}/proposals/{proposal_id}/apply")
+    def apply(resume_id: UUID, proposal_id: UUID):
+        resume = db.collection("resumes").document(resume_id.hex)
+        proposal_ref = resume.collection("proposals").document(proposal_id.hex)
+        apply_proposal(db.transaction(), resume, proposal_ref)
+        return RedirectResponse(f"/resumes/{resume.id}", status_code=303)
+
+    return app
