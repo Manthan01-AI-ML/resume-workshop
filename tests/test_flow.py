@@ -135,6 +135,113 @@ def test_unsupported_ownership_and_metrics_do_not_become_suggestions():
     assert not verify_draft(too_broad, ["I owned the rollback plan."])
 
 
+@pytest.mark.parametrize(("source", "rewrite"), [
+    ("Managed a budget of $2,000.", "Managed a budget of €2,000."),
+    ("Recorded a -12% change.", "Recorded a 12% change."),
+    ("I never owned deployment.", "Owned deployment."),
+])
+def test_material_claim_changes_are_rejected(source, rewrite):
+    from agents import Draft, verify_draft
+
+    assert verify_draft(Draft(source, "", source), [])
+    assert not verify_draft(Draft(rewrite, "", source), [])
+
+
+@pytest.mark.parametrize("request_kind", ["bad_upload", "missing_file", "bad_edit", "oversize_jd"])
+def test_invalid_forms_show_recoverable_html(browser, request_kind):
+    if request_kind == "bad_upload":
+        response = browser.post("/resumes", files={"file": ("resume.txt", b"hello")})
+    elif request_kind == "missing_file":
+        response = browser.post("/resumes")
+    else:
+        path = upload(browser)
+        if request_kind == "bad_edit":
+            response = browser.post(f"{path}/preview", data={"base": "invalid", "section": "1", "text": "Edit"})
+        else:
+            response = browser.post(f"{path}/chat", data={"message": "Check job match", "jd": "a" * 12001})
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("text/html")
+    link = re.search(r'href="([^"]+)">Go back</a>', response.text)
+    assert link and browser.get(link[1]).status_code == 200
+
+
+@pytest.mark.parametrize("message", ["Tell me a joke about penguins.", "Check job match.", "Shorten the 42nd bullet."])
+def test_chat_does_not_rewrite_without_a_valid_edit_request(message):
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("This message should not request a model rewrite.")
+
+    coach = ResumeCoach(model=unexpected_model, embed=lambda texts: [[1.0] for _ in texts])
+    sections = [{"title": "Experience", "text": "- Built with FastAPI."}]
+    result, metrics = coach.respond(message, "", "FastAPI", 0, sections, sections, {}, None, [])
+    assert result.draft is None and metrics["model_calls"] == 0
+    if "match" in message:
+        assert result.score == 100
+    if "bullet" in message:
+        assert "could not find" in result.answer
+
+
+def test_unheaded_jd_bullets_keep_indented_continuations():
+    from agents import requirements
+
+    jd = "Join our backend team.\r\n- Experience with\r\n  Python or Ruby\r\n- Kubernetes"
+    assert requirements(jd) == [("Experience with Python or Ruby", ["Python", "Ruby"], False),
+                                ("Kubernetes", ["Kubernetes"], False)]
+
+
+@pytest.mark.parametrize(("pages", "error"), [(20, None), (21, "1 to 20 pages")])
+def test_pdf_page_limit(pages, error):
+    from parsing import ResumeImportError, parse_resume
+
+    with pymupdf.open() as document:
+        for number in range(1, pages + 1):
+            document.new_page().insert_text((60, 60), f"Experience\nWorked on project {number} with Python.")
+        data = document.tobytes()
+    if error:
+        with pytest.raises(ResumeImportError, match=error):
+            parse_resume("long.pdf", data)
+    else:
+        assert parse_resume("long.PDF", data)[-1]["text"] == "Worked on project 20 with Python."
+
+
+def test_docx_preserves_merged_table_order_and_unicode():
+    from parsing import parse_resume
+
+    document = Document()
+    document.add_paragraph("Experience")
+    document.add_paragraph("Développé un service à Montréal. 東京")
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "Skills"
+    table.cell(1, 0).text = "Python"
+    table.cell(1, 1).text = "Firestore"
+    payload = BytesIO()
+    document.save(payload)
+    assert parse_resume("candidate.docx", payload.getvalue()) == [
+        {"title": "Experience", "text": "Développé un service à Montréal. 東京"},
+        {"title": "Skills", "text": "Python\nFirestore"},
+    ]
+
+
+@pytest.mark.parametrize(("extension", "size", "error"), [
+    ("pdf", 4 * 1024 * 1024 + 1, "4 MB"),
+    ("docx", 30_001, "30,000 characters"),
+])
+def test_byte_limit_and_extracted_text_limit(extension, size, error):
+    from parsing import ResumeImportError, parse_resume
+
+    if extension == "docx":
+        document = Document()
+        document.add_paragraph("a" * size)
+        stream = BytesIO()
+        document.save(stream)
+        data = stream.getvalue()
+    else:
+        data = b" " * size
+    with pytest.raises(ResumeImportError, match=error):
+        parse_resume(f"long.{extension}", data)
+
+
 def test_two_columns_preserve_the_sections(browser):
     with pymupdf.open() as document:
         page = document.new_page()

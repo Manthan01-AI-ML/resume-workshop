@@ -59,16 +59,26 @@ def includes(text, phrase):
 
 def verify_draft(draft, facts):
     evidence = " ".join([draft.source, *facts])
-    numbers = r"(?<!\w)\d[\d,.]*(?:\s*(?:%|x|ms|s|hours?|days?|weeks?))?"
-    normalize_number = lambda value: re.sub(r"\s+", "", value).rstrip(".,")
-    known_numbers = {normalize_number(value) for value in re.findall(numbers, evidence, re.I)}
-    if any(normalize_number(value) not in known_numbers for value in re.findall(numbers, draft.after, re.I)):
+    numbers = r"(?<!\w)(?:[+−-]\s*)?(?:[$€£₹¥]\s*)?\d[\d,.]*(?:\s*(?:%|x\b|ms\b|s\b|hours?\b|days?\b|weeks?\b))?"
+
+    def quantities(text):
+        return {re.sub(r"\s+", "", value).rstrip(".,").replace("−", "-")
+                for value in re.findall(numbers, text.casefold())}
+
+    if quantities(draft.after) - quantities(evidence):
         return False
-    ownership = r"\b(?:owned|led|managed|headed|directed|spearheaded)\s+([^.;]+)"
-    for claim in re.finditer(ownership, draft.after, re.I):
-        if not includes(evidence, claim.group()):
-            return False
-    return True
+
+    def ownership_claims(text):
+        for clause in re.split(r"\.(?!\d)|[!?;\r\n]", text):
+            claim = re.search(r"\b(?:owned|led|managed|headed|directed|spearheaded)\s+(.+)", clause, re.I)
+            if claim:
+                negative = bool(re.search(r"\b(?:never|not|without|no)\b|n['’]t\b", clause[:claim.start()], re.I))
+                yield claim.group(), negative
+
+    known_claims = [claim for line in [draft.source, *facts] for claim in ownership_claims(line)]
+    return all(any(negative == known_negative and includes(known, claim)
+                   for known, known_negative in known_claims)
+               for claim, negative in ownership_claims(draft.after))
 
 
 def confirmed_statement(fact):
@@ -178,6 +188,19 @@ def qualification_lines(jd):
     jd = "\n".join(jd.splitlines())
     start = re.search(r"(?im)^[ \t]*(?:required|minimum) qualifications[ \t]*:?[ \t]*$", jd)
     if not start:
+        lines = jd.splitlines()
+        bullets = [index for index, line in enumerate(lines) if BULLET.match(line)]
+        headings = any(line.strip().casefold().rstrip(":") in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in lines)
+        if len(bullets) >= 2 and not headings:
+            for index, end in zip(bullets, bullets[1:] + [len(lines)]):
+                line = lines[index]
+                indent = len(line) - len(line.lstrip())
+                for following in lines[index + 1:end]:
+                    if not following.strip() or len(following) - len(following.lstrip()) <= indent:
+                        break
+                    line += " " + following.strip()
+                yield line
+            return
         yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", jd)
         return
     # Long postings have introductory and application material outside the qualifications.
@@ -290,6 +313,9 @@ class ResumeCoach:
         wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
         wants_research = bool(company and (asks_research or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
+        wants_edit = bool(new_fact or re.search(
+            r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
+            r"condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
         analysis_only = bool(re.search(r"\b(how well|score|gaps|assess|analyse|analyze|research only)\b", message, re.I))
         if wants_research:
             agents.append("Company Research & Optimization")
@@ -314,6 +340,10 @@ class ResumeCoach:
             result.answer = "I could not verify a hiring source for this company. Check the company name or paste its job description."
         elif analysis_only and (matches or sources):
             result.answer += "Review the evidence and gaps below."
+        elif not wants_edit:
+            if not result.answer:
+                result.answer = ("Review the evidence below." if matches or sources else
+                                 "Ask for a job match, company research, or a specific resume edit.")
         else:
             if section is None:
                 section = choose_section(message, current)
@@ -334,10 +364,15 @@ class ResumeCoach:
                 targets = marked or list(range(len(lines)))
                 known = (original[section]["text"] if section < len(original) else "").splitlines()
                 focus = previous.get("focus", targets[0]) if using_preview else targets[0]
-                ordinal = re.search(r"\b(first|second|third|[123])\s+bullet\b", message, re.I)
+                ordinal = re.search(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?:st|nd|rd|th)?\s+bullet\b", message, re.I)
                 if ordinal:
-                    number = {"first": 0, "second": 1, "third": 2, "1": 0, "2": 1, "3": 2}[ordinal[1].lower()]
-                    focus = targets[number] if number < len(targets) else -1
+                    value = ordinal[1].lower()
+                    ordinals = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+                    if value in ordinals:
+                        number = ordinals.index(value) + 1
+                    else:
+                        number = int(value) if len(value) < 6 else 0
+                    focus = targets[number - 1] if 1 <= number <= len(targets) else -1
                 if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
                 elif re.search(r"\b(quantif\w*|metrics?|numbers?|more senior|ownership)\b", message, re.I) and not facts and not re.search(r"\d", lines[focus]):
@@ -375,7 +410,7 @@ class ResumeCoach:
                         missing = [alias for item in matches if item["status"] == "Evidence missing" for alias in item["alternatives"]]
                         required_facts = [confirmed_statement(fact) for fact in facts
                                           if includes(lines[focus], confirmed_statement(fact))]
-                        valid = (draft.after and "\n" not in draft.after and
+                        valid = (draft.after and len(draft.after.splitlines()) == 1 and
                                  verify_draft(draft, facts) and
                                  all(includes(draft.after, fact) for fact in required_facts) and
                                  not any(includes(draft.after, term) for term in missing))

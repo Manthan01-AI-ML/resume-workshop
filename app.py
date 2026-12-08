@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from google.api_core.exceptions import GoogleAPICallError
@@ -50,9 +51,25 @@ def create_app(db=None, coach=None):
     def show_error(request, error):
         path = request.url.path
         back = path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
-        if error.status_code == 404 and back == path and not request.url.query:
+        if path == "/resumes" or (error.status_code == 404 and back == path and not request.url.query):
             back = "/"
         return render(request, error.status_code, error=error.detail, back=back)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid_form(request, error):
+        problem = error.errors()[0]
+        field = problem["loc"][-1]
+        if problem["loc"][0] == "path":
+            return render(request, 404, error="This workspace link is invalid.", back="/")
+        if problem["loc"][0] == "query":
+            detail = "Choose a valid version from the workspace."
+        elif problem["type"] == "string_too_long" and field == "jd":
+            detail = "Keep the job description under 12,000 characters."
+        elif field == "file":
+            detail = "Choose a PDF or DOCX file to upload."
+        else:
+            detail = "Check the form values and try again from the workspace."
+        return show_error(request, StarletteHTTPException(422, detail))
 
     @app.exception_handler(GoogleAPICallError)
     def database_error(request, _error):

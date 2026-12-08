@@ -60,6 +60,14 @@ Full-sentence coverage remains a conservative heuristic. Run the evidence rows a
 - The ownership clarification was issued with **zero model calls**. An explicit candidate confirmation can be carried into a proposal without a second generative call.
 - These are local observations. Hosted service cost, concurrent traffic, and production latency were not measured.
 
+## Resilience rerun · 8 December 2026
+
+- **47 pytest cases passed.** The new regressions cover invalid HTML form recovery, out-of-scope chat, match-only routing, invalid bullet references, wrapped JD bullets, signed and currency amounts, explicit ownership negation, PDF page limits, DOCX table order, Unicode, and upload and extracted-text limits. The suite also exercises controlled model, research, and storage failures.
+- **9 successful Chrome upload and JD runs.** The matrix included a one-page PDF, a two-column PDF, a raster-only scan, a 20-page PDF, a DOCX with a merged table, a long DOCX, a Unicode DOCX, and two local real-world PDFs. JDs covered flat lists, alternatives, wrapped bullets, required and preferred sections, a posting with more than 10,000 characters, and the full Careerflow posting. Evidence counts were checked at 390 px or 1280 px with no horizontal overflow or page errors in the successful runs.
+- **10 invalid uploads recovered in Chrome.** A zero-byte file, two corrupt files, an oversize upload, a 21-page PDF, a PDF with a blank second page, a locked PDF, a headings-only DOCX, a DOCX over the text limit and a DOCX over the expanded-size limit each returned an actionable error with a working way back to upload.
+- **Review and persistence passed.** One live local-model proposal showed the before/after diff, applied, persisted after reload, and compared with Version 1. Reapplying the same proposal returned the saved result. Two competing Apply requests on fresh proposals returned one redirect and one conflict, leaving exactly two versions. One repeat-Apply check exceeded the initial five-second harness deadline while pytest shared the emulator. The serial rerun with a 20-second client timeout passed. This check does not establish a latency target.
+- **Scope.** The tests used localhost, the Firestore emulator, a local model and a local embedding cache. Arbitrary layouts, multilingual OCR accuracy, exhaustive claim verification, hostile-input security and sustained production load remain outside the measured scope.
+
 ## Five-minute recording guide
 
 1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.
