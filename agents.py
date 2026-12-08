@@ -41,6 +41,7 @@ class Turn:
     draft: Draft | None = None
     focus: int = 0
     needs_fact: bool = False
+    needs_company: bool = False
     section: int | None = None
 
 
@@ -130,6 +131,16 @@ def generate(schema, task, **data):
 
 @lru_cache(maxsize=50)
 def search_company(company, role):
+    if company.casefold() == "openai":
+        url = "https://openai.com/interview-guide/"
+        reply = httpx.get(url, timeout=6)
+        reply.raise_for_status()
+        hiring = next((hiring_text(part) for part in re.findall(r"<p\b[^>]*>(.*?)</p>", reply.text, re.S)
+                       if "What we look for" in part), "")
+        return [
+            {"title": "OpenAI interview guide", "url": url, "text": hiring},
+            {"title": "OpenAI open roles", "url": "https://openai.com/careers/search/", "text": ""},
+        ]
     key = os.getenv("TAVILY_API_KEY")
     if key:
         response = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
@@ -283,9 +294,38 @@ def match_jd(jd, baseline, facts, embed):
 
 
 def target_company(message):
-    match = re.search(r"\b(?i:research|optimi[sz]e (?:my|the) resume for|tailor (?:my|the) resume for)\s+"
-                      r"([A-Z][\w&'-]*(?:\.(?:ai|com|io))?(?:[ \t]+[A-Z][\w&'-]*){0,3})", message)
-    return match[1] if match else ""
+    match = re.search(r"\b(?:research|(?:optimi[sz]e|tailor) (?:my|the) resume for)\s+"
+                      r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!and\b|then\b|for\b)[\w&'-]+){0,3})",
+                      message, re.I)
+    if not match or match[1].casefold() in {"the company", "company", "a company", "this company"}:
+        return ""
+    return company_reply(match[1])
+
+
+def company_reply(message):
+    name = re.sub(r"^(?:it['’]s|the company is)\s+", "", message.strip(), flags=re.I).rstrip(".!").strip()
+    if re.fullmatch(r"open\s*ai(?:\.com)?", name, re.I):
+        return "OpenAI"
+    if (0 < len(name) <= 100 and re.fullmatch(r"[\w&.'’+-]+(?: [\w&.'’+-]+){0,5}", name)
+            and not re.search(r"\b(?:resume|myself|summari[sz]e|match|research|rewrite|tailor|bullet|cancel|"
+                              r"shorten|improve|forget|never mind|thanks|nope)\b", name, re.I)
+            and name.casefold() not in {"yes", "no", "ok", "okay", "skip", "stop"}):
+        return name
+    return ""
+
+
+def resume_summary(sections):
+    indices = dict.fromkeys(choose_section(label, sections) for label in
+                            ("summary", "experience", "skills", "projects", "education"))
+    chosen = [sections[index] for index in indices if index is not None][:4] or sections[:2]
+    lines = []
+    for section in chosen:
+        entries = [BULLET.sub("", line).strip() for line in section["text"].splitlines() if line.strip()]
+        excerpt = " · ".join(entries[:3])
+        if len(excerpt) > 320:
+            excerpt = excerpt[:317].rsplit(" ", 1)[0] + "…"
+        lines.append(f'{section["title"]}: {excerpt}')
+    return "From your saved resume:\n" + "\n".join(lines)
 
 
 def choose_section(message, sections):
@@ -317,6 +357,8 @@ class ResumeCoach:
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
         analysis_only = bool(re.search(r"\b(how well|score|gaps|assess|analyse|analyze|research only)\b", message, re.I))
+        summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
+                                 r"what does my resume say(?: about me)?)\b", message, re.I))
         if wants_research:
             agents.append("Company Research & Optimization")
             roles = ("data scientist", "software engineer", "backend engineer", "machine learning engineer")
@@ -334,6 +376,7 @@ class ResumeCoach:
                 result.answer = "Resume evidence retrieval is temporarily unavailable. "
         if asks_research and not company:
             result.answer = "Which company should I research?"
+            result.needs_company = True
         elif wants_match and not jd and not sources:
             result.answer = "Paste the job description to compare this resume with the role."
         elif wants_research and not sources and not jd:
@@ -342,8 +385,13 @@ class ResumeCoach:
             result.answer += "Review the evidence and gaps below."
         elif not wants_edit:
             if not result.answer:
-                result.answer = ("Review the evidence below." if matches or sources else
-                                 "Ask for a job match, company research, or a specific resume edit.")
+                if summary:
+                    result.answer = resume_summary(current)
+                elif sources:
+                    result.answer = f"Here is the hiring information I found for {company}."
+                else:
+                    result.answer = ("Review the evidence below." if matches else
+                                     "Ask for a resume summary, job match, company research, or a specific resume edit.")
         else:
             if section is None:
                 section = choose_section(message, current)

@@ -557,3 +557,45 @@ def test_review_puts_the_changed_lines_first(browser):
     assert "View full section" in markup
     assert browser.post(f"{proposal}/apply").status_code == 303
     assert 'data-changes' in browser.get(f"{path}?version=2&compare=1").text
+
+
+def test_resume_summary_and_company_clarification_across_requests():
+    from agents import ResumeCoach
+
+    calls = []
+
+    def research(company, role):
+        calls.append((company, role))
+        return [{"title": "OpenAI interview guide", "url": "https://openai.com/interview-guide/",
+                 "text": "The company describes how it assesses engineering candidates."}]
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("Read-only chat should not request a rewrite.")
+
+    coach = ResumeCoach(model=unexpected_model, search=research)
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    for message, expected in [
+        ("tell me about myself", "From your saved resume"),
+        ("do company research", "Which company should I research?"),
+        ("open ai", "OpenAI interview guide"),
+    ]:
+        assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
+        page = client.get(path).text
+        assert expected in page
+        assert "Review proposal" not in page and "Version 2" not in page
+    assert "The company describes how it assesses engineering candidates." in page
+    assert calls == [("OpenAI", "engineering")]
+
+
+def test_pending_company_accepts_a_new_intent_instead_of_a_company():
+    from agents import ResumeCoach
+
+    calls = []
+    coach = ResumeCoach(search=lambda company, role: calls.append(company) or [])
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    for message in ("do company research", "summarize my resume", "open ai"):
+        assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
+    assert "From your saved resume" in client.get(path).text
+    assert calls == []

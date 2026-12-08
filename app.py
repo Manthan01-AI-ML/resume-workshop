@@ -12,7 +12,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import ResumeCoach, choose_section, target_company
+from agents import ResumeCoach, choose_section, company_reply, target_company
 from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, parse_resume
 from storage import apply_proposal, create_resume, read, resume_version, update_job
 
@@ -147,15 +147,17 @@ def create_app(db=None, coach=None):
             message, jd = pasted[0].strip() or "Match this job description", pasted[1]
         if jd is not None and len(jd) > 12000:
             raise HTTPException(422, "Keep the job description under 12,000 characters.")
+        turns = recent_turns(resume)
+        pending_company = turns[0].get("company_request") if turns else None
         inferred_company = target_company(message)
+        reply_company = company_reply(message) if pending_company and not inferred_company else ""
         # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
-        company = inferred_company or ((company or "").strip() if "company" in target_fields else None)
+        company = inferred_company or reply_company or ((company or "").strip() if "company" in target_fields else None)
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
         state = update_job(db.transaction(), resume, company, jd)
         base, revision = state["active"], state.get("job_revision", 0)
         sections = read(resume_version(resume, base))["sections"]
         baseline = read(resume_version(resume, 1))["sections"]
-        turns = recent_turns(resume)
         previous = None
         for turn in turns:
             if turn.get("proposal") and turn.get("job_revision", 0) == revision:
@@ -185,7 +187,7 @@ def create_app(db=None, coach=None):
             if turn.get("confirmed"):
                 section_facts.setdefault(turn.get("section"), []).append(turn["confirmed"])
                 match_facts.append(turn["confirmed"])
-        request_text = message
+        request_text = pending_company if reply_company else message
         if confirmed:
             section_facts.setdefault(selected, []).insert(0, confirmed)
             match_facts.insert(0, confirmed)
@@ -204,6 +206,8 @@ def create_app(db=None, coach=None):
             "needs_fact": result.needs_fact,
             "created": firestore.SERVER_TIMESTAMP,
         }
+        if result.needs_company:
+            data["company_request"] = request_text
         batch = db.batch()
         if result.draft and selected is not None:
             after = result.draft.after

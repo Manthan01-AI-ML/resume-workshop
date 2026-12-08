@@ -319,7 +319,7 @@
           <article class="message">
             <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
             {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
-            <p><strong>Assistant</strong><br>{{ turn.answer }}</p>
+            <p class="copy"><strong>Assistant</strong><br>{{ turn.answer }}</p>
             {% if turn.score is not none %}
               <p class="score"><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current %} · Previous context{% endif %}</p>
             {% endif %}
@@ -335,8 +335,10 @@
               </ul></details>
             {% endif %}
             {% if turn.sources %}
-              <details><summary>Company sources</summary><ul>
-                {% for item in turn.sources %}<li><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></li>{% endfor %}
+              <details{% if not turn.proposal %} open{% endif %}><summary>Company sources</summary><ul class="evidence-list">
+                {% for item in turn.sources %}
+                  <li><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a>{% if item.text %}<small>{{ item.text }}</small>{% endif %}</li>
+                {% endfor %}
               </ul></details>
             {% endif %}
             <details class="agent-detail">

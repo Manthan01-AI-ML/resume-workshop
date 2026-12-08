@@ -68,6 +68,12 @@ Full-sentence coverage remains a conservative heuristic. Run the evidence rows a
 - **Review and persistence passed.** One live local-model proposal showed the before/after diff, applied, persisted after reload, and compared with Version 1. Reapplying the same proposal returned the saved result. Two competing Apply requests on fresh proposals returned one redirect and one conflict, leaving exactly two versions. One repeat-Apply check exceeded the initial five-second harness deadline while pytest shared the emulator. The serial rerun with a 20-second client timeout passed. This check does not establish a latency target.
 - **Scope.** The tests used localhost, the Firestore emulator, a local model and a local embedding cache. Arbitrary layouts, multilingual OCR accuracy, exhaustive claim verification, hostile-input security and sustained production load remain outside the measured scope.
 
+## Conversational follow-up retest
+
+- **49 pytest cases passed** after adding the company follow-up and intent-switch regressions.
+- A Chrome run uploaded a fresh PDF, summarized saved resume evidence, asked which company to research, reloaded, and accepted `open ai` as the company. The result rendered an excerpt from OpenAI's interview guide and linked to its roles. No edit proposal was created.
+- The browser run passed in isolation after an initial upload timed out while the emulator was shared with pytest.
+
 ## Five-minute recording guide
 
 1. **0:00–0:45** Upload a synthetic resume and show the parsed sections.
