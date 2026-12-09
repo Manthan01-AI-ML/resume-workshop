@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
+from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition
 from google.cloud import firestore
 
 
@@ -24,30 +25,51 @@ def create_resume(db, filename, sections, owner):
     return resume.id
 
 
-@firestore.transactional
-def update_job(transaction, resume, company, jd):
-    state = read(resume, transaction)
+def job_changes(state, company, jd):
     changes = {key: value for key, value in {"company": company, "jd": jd}.items()
                if value is not None and value != state.get(key, "")}
     if changes:
         changes["job_revision"] = state.get("job_revision", 0) + 1
-        transaction.update(resume, changes)
-        state.update(changes)
-    return state
+    return changes
 
 
 @firestore.transactional
-def apply_proposal(transaction, resume, proposal_ref):
-    proposal = read(proposal_ref, transaction)
-    if "applied" in proposal:
-        return
+def save_turn(transaction, resume, initial, changes, turn, proposal):
     state = read(resume, transaction)
-    current = state["active"]
-    if current != proposal["base"] or state.get("job_revision", 0) != proposal.get("job_revision", 0):
-        raise HTTPException(409, "The resume or target job changed. Create a fresh preview.")
-    sections = read(resume_version(resume, current), transaction)["sections"]
-    sections[proposal["section"]]["text"] = proposal["after"]
-    next_version = current + 1
-    transaction.create(resume_version(resume, next_version), {"sections": sections})
-    transaction.update(resume, {"active": next_version})
-    transaction.update(proposal_ref, {"applied": next_version})
+    if (state["active"] != initial["active"]
+            or state.get("job_revision", 0) != initial.get("job_revision", 0)):
+        raise HTTPException(409, "The resume or target job changed while you were editing. Send your message again.")
+    if changes:
+        transaction.update(resume, changes)
+    if proposal is not None:
+        transaction.create(resume.collection("proposals").document(turn["proposal"]), proposal)
+    transaction.create(resume.collection("turns").document(), turn)
+
+
+def apply_proposal(db, resume, proposal_ref):
+    for _ in range(3):
+        snapshot = resume.get()
+        state = snapshot.to_dict()
+        if state is None:
+            raise HTTPException(404, "This resume could not be found.")
+        proposal = read(proposal_ref)
+        if "applied" in proposal:
+            return
+        current = state["active"]
+        if current != proposal["base"] or state.get("job_revision", 0) != proposal.get("job_revision", 0):
+            raise HTTPException(409, "The resume or target job changed. Create a fresh preview.")
+
+        sections = read(resume_version(resume, current))["sections"]
+        sections[proposal["section"]]["text"] = proposal["after"]
+        next_version = current + 1
+        batch = db.batch()
+        batch.create(resume_version(resume, next_version), {"sections": sections})
+        batch.update(resume, {"active": next_version}, option=db.write_option(last_update_time=snapshot.update_time))
+        batch.update(proposal_ref, {"applied": next_version})
+        try:
+            batch.commit()
+            return
+        except (Aborted, AlreadyExists, FailedPrecondition):
+            # Read again to distinguish an already-saved edit from a competing change.
+            continue
+    raise HTTPException(409, "The resume was updated at the same time. Open it and try again.")

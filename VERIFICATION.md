@@ -2,7 +2,13 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-Latest submission audit: **72 automated checks passed** against the local Firestore emulator and **63 Chrome regression cases passed** against the localhost app. The historical checks below record earlier fixes and browser runs. Tests with exact output assertions inject controlled specialist responses.
+The release audit passed **113 automated checks** against the local Firestore emulator. New regressions cover oversized multipart requests, a rejected confirmation leaving the job context intact, a resume change before a chat result is saved, and concurrent Apply requests. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+
+## Release hardening
+
+- FastAPI enforces a request-body limit before resume import. A separate 4 MB file limit still applies after multipart parsing.
+- A chat turn, any new job context, and its proposal are written as one transaction. If another operation changes the resume version or job revision before save, the app returns a conflict and discards the stale result.
+- Apply uses a guarded atomic batch. Concurrent requests for one proposal both resolve to the same save. Competing proposals create one version and return a conflict for the other request.
 
 ## Workspace and review UX
 

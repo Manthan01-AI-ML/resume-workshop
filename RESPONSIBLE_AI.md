@@ -12,7 +12,7 @@ The supplied five-minute walkthrough uses recorded localhost interactions on a s
 - JD matching uses local BGE embeddings and Qdrant retrieval. The application computes evidence coverage from a fixed rubric. Coverage describes evidence in the uploaded resume for that posting.
 - The default rewrite model is Qwen2.5 served through a local OpenAI-compatible endpoint. Some supported edits use deterministic code, such as leading with an existing contribution or reordering existing data-science skills.
 - The application delimits resume, JD, and source text as data. Structured validation and proposal checks reject tested examples of unsupported metrics, changes in currency or sign, multi-line scope expansion, and instruction echo. These checks have bounded coverage and the candidate reviews the result before use.
-- The model proposes wording. FastAPI renders the original evidence, the changed line, and a short rationale. The Firestore transaction writes a version only when the candidate clicks **Apply edit** and the proposal's base and job revision still match.
+- The model proposes wording. FastAPI renders the original evidence, the changed line, and a short rationale. A guarded Firestore batch writes a version only when the candidate clicks **Apply edit** and the proposal's base and job revision still match.
 
 ## Verification and trace
 

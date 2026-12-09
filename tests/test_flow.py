@@ -433,7 +433,7 @@ def test_storage_outage_has_a_valid_retry_page(browser, monkeypatch, operation):
 
     path = upload(browser)
     if operation == "chat":
-        monkeypatch.setattr(app, "update_job", outage)
+        monkeypatch.setattr(app, "save_turn", outage)
         response = browser.post(f"{path}/chat", data={"message": "Polish my experience"})
     else:
         proposal = preview(browser, path)

@@ -16,10 +16,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agents import ResumeCoach, choose_section, company_reply, target_company
 from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, parse_resume
-from storage import apply_proposal, create_resume, read, resume_version, update_job
+from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
 SESSION_COOKIE = "careerflow_session"
+MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
 
 
 def session_digest(token):
@@ -60,7 +61,7 @@ def create_app(db=None, coach=None):
         db = firestore.Client(project=project or "demo-careerflow")
     if coach is None:
         coach = ResumeCoach()
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, max_body_size=MAX_REQUEST_BODY)
 
     def workspace(request: Request, resume_id: UUID):
         token = request.cookies.get(SESSION_COOKIE, "")
@@ -203,10 +204,9 @@ def create_app(db=None, coach=None):
         sections = read(resume_version(resume, initial["active"]))["sections"]
         if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
             raise HTTPException(422, "Choose a section from this resume.")
-        state = update_job(db.transaction(), resume, company, jd)
+        changes = job_changes(initial, company, jd)
+        state = {**initial, **changes}
         base, revision = state["active"], state.get("job_revision", 0)
-        if base != initial["active"]:
-            sections = read(resume_version(resume, base))["sections"]
         baseline = sections if base == 1 else read(resume_version(resume, 1))["sections"]
         previous = None
         same_context = last.get("job_revision", 0) == revision and last.get("base") == base
@@ -265,23 +265,21 @@ def create_app(db=None, coach=None):
             data["clarification_request"] = request_text
         if result.review and previous:
             data["proposal"] = last["proposal"]
-        batch = db.batch()
+        proposal = None
         if result.draft and selected is not None:
             after = result.draft.after
             before = sections[selected]["text"]
             if sum(len(item["text"]) for item in sections) - len(before) + len(after) > MAX_TEXT:
                 data["answer"] = "The proposal would exceed the resume length limit."
             else:
-                reference = resume.collection("proposals").document(uuid4().hex)
-                data["proposal"] = reference.id
-                batch.create(reference, {
+                data["proposal"] = uuid4().hex
+                proposal = {
                     "base": base, "job_revision": revision, "section": selected,
                     "title": sections[selected]["title"], "before": before, "after": after,
                     "reason": result.draft.reason, "source": result.draft.source,
                     "confirmed_facts": section_facts.get(selected, [])[:8], "focus": result.focus,
-                })
-        batch.create(resume.collection("turns").document(), data)
-        batch.commit()
+                }
+        save_turn(db.transaction(), resume, initial, changes, data, proposal)
         return RedirectResponse(f"/resumes/{resume.id}#conversation", status_code=303)
 
     @app.get("/resumes/{resume_id}/proposals/{proposal_id}")
@@ -297,7 +295,7 @@ def create_app(db=None, coach=None):
     def apply(proposal_id: UUID, access=Depends(workspace)):
         resume, _ = access
         proposal_ref = resume.collection("proposals").document(proposal_id.hex)
-        apply_proposal(db.transaction(), resume, proposal_ref)
+        apply_proposal(db, resume, proposal_ref)
         return RedirectResponse(f"/resumes/{resume.id}", status_code=303)
 
     return app

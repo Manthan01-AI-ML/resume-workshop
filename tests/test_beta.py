@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
@@ -113,3 +115,65 @@ def test_unsupported_extensions_rejected_even_with_valid_data(filename):
                                              ("Improved by 5%", "Improved by 50%")])
 def test_draft_does_not_change_reported_units_or_values(original, edited):
     assert not verify_draft(Draft(edited, "Clarify", original), [])
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_multipart_request_limit_is_enforced_before_import(browser, monkeypatch, streamed):
+    import app
+
+    def unexpected_import(*args):
+        pytest.fail("Oversized requests should stop before resume import")
+
+    monkeypatch.setattr(app, "parse_resume", unexpected_import)
+    chunk = b"x" * 65536
+    start = b'--resume\r\nContent-Disposition: form-data; name="file"; filename="resume.pdf"\r\n\r\n'
+    parts = [start, *([chunk] * 67), b"\r\n--resume--\r\n"]
+    response = browser.post("/resumes", content=iter(parts) if streamed else b"".join(parts),
+                            headers={"Content-Type": "multipart/form-data; boundary=resume"})
+    assert response.status_code == 413
+
+
+@pytest.mark.parametrize("same_proposal,expected", [(True, [303, 303]), (False, [303, 409])])
+def test_simultaneous_apply_saves_one_version(browser, same_proposal, expected):
+    path = upload(browser)
+    first = preview(browser, path)
+    second = first if same_proposal else preview(browser, path, "Documented the deployment.")
+
+    def apply(proposal):
+        with TestClient(browser.app, cookies=browser.cookies, follow_redirects=False) as client:
+            return client.post(f"{proposal}/apply").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as clients:
+        assert sorted(clients.map(apply, (first, second))) == expected
+    assert browser.get(f"{path}?version=2").status_code == 200
+    assert browser.get(f"{path}?version=3").status_code == 404
+
+
+def test_rejected_confirmation_does_not_change_target_job(browser):
+    path = upload(browser)
+    proposal = preview(browser, path)
+    response = browser.post(f"{path}/chat", data={"message": "Hello", "company": "Example",
+                                                  "jd": "Rust", "confirmed": "I owned the rollout."})
+    assert response.status_code == 422
+    assert browser.post(f"{proposal}/apply").status_code == 303
+
+
+def test_chat_rejects_a_result_when_resume_changes_before_save(browser, monkeypatch):
+    import app
+
+    path = upload(browser)
+    proposal = preview(browser, path)
+    original = app.save_turn
+
+    def save_after_apply(*args):
+        with TestClient(browser.app, cookies=browser.cookies, follow_redirects=False) as client:
+            assert client.post(f"{proposal}/apply").status_code == 303
+        return original(*args)
+
+    monkeypatch.setattr(app, "save_turn", save_after_apply)
+    response = browser.post(f"{path}/chat", data={"message": "Summarize my resume", "company": "New target"})
+    assert response.status_code == 409
+    current = browser.get(path).text
+    assert "Version 2" in current
+    assert "Summarize my resume" not in current
+    assert "New target" not in current
