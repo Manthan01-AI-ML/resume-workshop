@@ -2,7 +2,13 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-The release audit passed **113 automated checks** against the local Firestore emulator. New regressions cover oversized multipart requests, a rejected confirmation leaving the job context intact, a resume change before a chat result is saved, and concurrent Apply requests. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+The latest suite passed **124 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+
+## Company coverage and edit grounding
+
+- Public role discovery was verified against Palantir on Lever, Linear on Ashby, and Figma and Anthropic on Greenhouse. A board without a matching employer slug is rejected. Web search with Tavily remains configurable.
+- For an employer without a matched source, a pasted JD resumes the earlier request. A new employer does not inherit an unchanged JD from the previous employer. Tests cover both paths.
+- Draft validation rejects known technology names absent from the source and confirmed facts. For example, support for Docker does not establish experience with Kubernetes. This check covers a bounded vocabulary.
 
 ## Release hardening
 

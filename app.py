@@ -184,12 +184,15 @@ def create_app(db=None, coach=None):
         pasted = re.split(r"(?:^|\n)[ \t]*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
         starts_with_request = re.match(r"(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel)\b", message, re.I)
         has_jd_heading = re.search(r"(?im)^\s*(?:required|minimum|preferred) qualifications\s*:?\s*$", message)
+        pasted_jd = False
         if len(pasted) == 2 and pasted[1].strip():
             request_text = pasted[0].strip() or (pending_request if pending == "jd" else "Match this job description")
             jd = pasted[1]
+            pasted_jd = True
         elif "\n" in message and not starts_with_request and (pending == "jd" or has_jd_heading):
             request_text = pending_request if pending == "jd" else "Match this job description"
             jd = message
+            pasted_jd = True
         elif pending == "jd" and jd and re.fullmatch(r"(?:here (?:it is|you go)|use this|this one|here's the jd)[.!]?", message, re.I):
             request_text = pending_request
         if jd is not None and len(jd) > 12000:
@@ -201,6 +204,10 @@ def create_app(db=None, coach=None):
         # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
         company = inferred_company or reply_company or ((company or "").strip() if "company" in target_fields else None)
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
+        last_company = initial.get("company", "")
+        if (company and last_company and company.casefold() != last_company.casefold()
+                and not pasted_jd and jd in {None, initial.get("jd", "")}):
+            jd = ""
         sections = read(resume_version(resume, initial["active"]))["sections"]
         if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
             raise HTTPException(422, "Choose a section from this resume.")

@@ -177,3 +177,95 @@ def test_chat_rejects_a_result_when_resume_changes_before_save(browser, monkeypa
     assert "Version 2" in current
     assert "Summarize my resume" not in current
     assert "New target" not in current
+
+
+@pytest.mark.parametrize("provider", ["lever", "ashby"])
+def test_named_company_can_use_other_public_job_boards(monkeypatch, provider):
+    import agents
+    import httpx
+
+    def get(url, *, timeout):
+        request = httpx.Request("GET", url)
+        if f"api.{provider}" not in url:
+            return httpx.Response(404, request=request, json={})
+        host = "jobs.lever.co" if provider == "lever" else "jobs.ashbyhq.com"
+        title, link = ("text", "hostedUrl") if provider == "lever" else ("title", "jobUrl")
+        jobs = [{title: "Marketing Lead", link: f"https://{host}/example/a"},
+                {title: "Data Scientist", link: f"https://{host}/example/b", "descriptionPlain": "Python and SQL"},
+                {title: "Data Scientist", link: f"https://{host}/another-employer/c"}]
+        return httpx.Response(200, request=request, json=jobs if provider == "lever" else {"jobs": jobs})
+
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setattr(agents, "greenhouse_sources", lambda *args: [])
+    monkeypatch.setattr(httpx, "get", get)
+    agents.search_company.cache_clear()
+    try:
+        sources = agents.search_company("Example", "data scientist")
+    finally:
+        agents.search_company.cache_clear()
+    assert [source["title"] for source in sources] == ["Data Scientist", "Marketing Lead"]
+    assert sources[0]["text"] == "Python and SQL"
+
+
+@pytest.mark.parametrize("message,company", [
+    ("Tailor my CV for Salesforce please", "Salesforce"),
+    ("I'm applying to Accenture as a financial analyst.", "Accenture"),
+    ("Customize my resume for The Walt Disney Company.", "The Walt Disney Company"),
+])
+def test_natural_company_requests(message, company):
+    from agents import target_company
+
+    assert target_company(message) == company
+
+
+def test_unknown_company_can_continue_with_a_pasted_jd(browser):
+    from agents import ResumeCoach
+    from google.cloud.firestore import Client
+
+    searches = []
+
+    def search(company, role):
+        searches.append((company, role))
+        return []
+
+    def rewrite(schema, *args, **kwargs):
+        return schema(after="Contributed to a FastAPI rollout.", reason="Leads with relevant experience.")
+
+    coach = ResumeCoach(search=search, model=rewrite, embed=lambda texts: [[1.0] for _ in texts])
+    with TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False) as client:
+        path = upload(client)
+        assert client.post(f"{path}/chat", data={"message": "Optimize my resume for Example as a financial analyst."}).status_code == 303
+        assert "Paste the job description" in client.get(path).text
+        assert client.post(f"{path}/chat", data={"message": "JD: FastAPI\nPython"}).status_code == 303
+        page = client.get(path).text
+        assert "100% JD evidence coverage" in page
+        assert "This is based on the JD" in page
+        assert "Review proposal" in page
+    assert searches == [("Example", "financial analyst"), ("Example", "financial analyst")]
+
+
+@pytest.mark.parametrize("after", ["Documented Kubernetes deployment steps.", "Documented Docker and AWS deployment steps."])
+def test_rewrite_cannot_add_unconfirmed_tools(after):
+    draft = Draft(after, "more specific", "Documented Docker deployment steps.")
+    assert not verify_draft(draft, [])
+
+
+def test_confirmed_tool_can_be_added():
+    draft = Draft("Documented Docker and Kubernetes deployment steps.", "include confirmed work", "Documented Docker deployment steps.")
+    assert verify_draft(draft, ["I also documented Kubernetes deployment steps."])
+
+
+@pytest.mark.parametrize("carried_jd", [{}, {"jd": "FastAPI"}])
+def test_switching_company_does_not_use_the_previous_role_jd(carried_jd):
+    from agents import ResumeCoach
+    from google.cloud.firestore import Client
+
+    coach = ResumeCoach(search=lambda *args: [], embed=lambda texts: [[1.0] for _ in texts])
+    with TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False) as client:
+        path = upload(client)
+        assert client.post(f"{path}/chat", data={"message": "Check job match", "company": "Oldco", "jd": "FastAPI"}).status_code == 303
+        response = client.post(f"{path}/chat", data={"message": "Optimize my resume for Newco", **carried_jd})
+        assert response.status_code == 303
+        page = client.get(path).text
+    assert "Paste the job description" in page
+    assert 'name="jd" rows="3" maxlength="12000"></textarea>' in page

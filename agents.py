@@ -62,6 +62,9 @@ def includes(text, phrase):
 
 def verify_draft(draft, facts):
     evidence = " ".join([draft.source, *facts])
+    tools = r"\b(?:aws|azure|gcp|docker|kubernetes|terraform|ansible|python|javascript|typescript|rust|golang|java|sql|postgresql|mongodb|redis|spark|kafka|fastapi|django|flask|react|playwright|selenium|github actions|jenkins|tensorflow|pytorch|langchain)\b"
+    if set(re.findall(tools, draft.after.casefold())) - set(re.findall(tools, evidence.casefold())):
+        return False
     numbers = r"(?<!\w)(?:[+−-]\s*)?(?:[$€£₹¥]\s*)?\d[\d,.]*(?:\s*(?:%|x\b|ms\b|s\b|hours?\b|days?\b|weeks?\b))?"
 
     def quantities(text):
@@ -154,17 +157,31 @@ def search_company(company, role):
         ]
     key = os.getenv("TAVILY_API_KEY")
     if key:
-        response = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
-                              json={"query": f'"{company}" careers values {role[:100]}', "max_results": 3}, timeout=6)
-        response.raise_for_status()
-        return [{"title": item["title"], "url": item["url"], "text": item["content"][:850]}
-                for item in response.json().get("results", [])
-                if urlsplit(item["url"]).scheme in {"http", "https"}]
+        try:
+            response = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
+                                  json={"query": f'"{company}" careers values {role[:100]}', "max_results": 3}, timeout=6)
+            response.raise_for_status()
+            sources = [{"title": item["title"], "url": item["url"], "text": hiring_text(item["content"])}
+                       for item in response.json().get("results", [])
+                       if urlsplit(item["url"]).scheme in {"http", "https"}]
+            if sources:
+                return sources
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            pass
 
-    # A public hiring board gives observable role evidence without sending the resume.
     slug = re.sub(r"[^a-z0-9-]", "", company.lower().removesuffix(".ai").removesuffix(".com"))
     if not slug:
         return []
+    try:
+        sources = greenhouse_sources(company, role, slug)
+        if sources:
+            return sources
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return public_job_sources(slug, role)
+
+
+def greenhouse_sources(company, role, slug):
     api = f"https://boards-api.greenhouse.io/v1/boards/{slug}"
     with httpx.Client(timeout=5) as client:
         response = client.get(api)
@@ -194,6 +211,37 @@ def search_company(company, role):
             except (httpx.HTTPError, ValueError):
                 pass
         return sources
+
+
+def public_job_sources(slug, role):
+    providers = (
+        (f"https://api.lever.co/v0/postings/{slug}?mode=json&limit=20", "jobs.lever.co", "text", "hostedUrl"),
+        (f"https://api.ashbyhq.com/posting-api/job-board/{slug}", "jobs.ashbyhq.com", "title", "jobUrl"),
+    )
+    role_terms = set(words(role)) - {"and", "for", "the"}
+    for endpoint, host, title_field, url_field in providers:
+        try:
+            response = httpx.get(endpoint, timeout=4)
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            jobs = payload if isinstance(payload, list) else payload.get("jobs", [])
+            sources = []
+            for job in jobs:
+                title, url = job.get(title_field), job.get(url_field)
+                if not isinstance(title, str) or not isinstance(url, str):
+                    continue
+                link = urlsplit(url)
+                if link.scheme != "https" or link.netloc != host or not link.path.lower().startswith(f"/{slug}/"):
+                    continue
+                text = job.get("descriptionPlain")
+                sources.append({"title": title[:160], "url": url, "text": hiring_text(text) if isinstance(text, str) else ""})
+            if sources:
+                return sorted(sources, key=lambda source: -len(role_terms.intersection(words(source["title"]))))[:2]
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            continue
+    return []
 
 
 def hiring_text(content):
@@ -310,10 +358,11 @@ def match_jd(jd, baseline, facts, embed):
 
 
 def target_company(message):
-    match = re.search(r"\b(?:research|(?:optimi[sz]e|tailor) (?:my|the) resume for)\s+"
-                      r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!and\b|then\b|for\b)[\w&'-]+){0,3})",
+    match = re.search(r"\b(?:research|(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite) (?:my|the) (?:resume|cv) for|"
+                      r"apply(?:ing)? (?:to|at)|want to work at)\s+[\"“]?"
+                      r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!(?:and|then|for|please|as|with)\b)[\w&'-]+){0,4})",
                       message, re.I)
-    if not match or match[1].casefold() in {"the company", "company", "a company", "this company"}:
+    if not match or match[1].casefold() in {"the company", "company", "a company", "this company", "any company"}:
         return ""
     return company_reply(match[1])
 
@@ -422,14 +471,19 @@ class ResumeCoach:
         message, company = state["message"], state["company"]
         wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
-        wants_research = bool(company and (asks_research or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
+        company_edit = bool(re.search(r"\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite)\b", message, re.I))
+        named_company = bool(target_company(message))
+        wants_research = bool(company and (asks_research or named_company or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
+        wants_match = wants_match or bool(state["jd"] and wants_research and company_edit)
         return wants_match, asks_research, wants_research
 
     def research(self, state):
         if not state["route"][2]:
             return []
+        message = state["message"]
+        explicit_role = re.search(r"\bas an?\s+([\w -]{2,70})(?=[.!?]|$|\s+(?:at|with|and|for)\b)", message, re.I)
         roles = ("data scientist", "software engineer", "backend engineer", "machine learning engineer")
-        role = next((role for role in roles if includes(state["message"], role)), "engineering")
+        role = explicit_role[1].strip() if explicit_role else next((role for role in roles if includes(message, role)), "engineering")
         try:
             return self.search(state["company"], role)
         except (httpx.HTTPError, ValueError, KeyError):
@@ -460,7 +514,7 @@ class ResumeCoach:
         refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
-            r"condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
+            r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
         if re.search(r"\b(?:(?:don['’]t|do not|without) (?:edit\w*|chang\w*|rewrit\w*|apply\w*)|research only)\b", message, re.I):
             wants_edit = False
         analysis_only = bool(re.search(r"\b(how well|score|gaps|what(?:'s| is) missing|assess|analyse|analyze|research only)\b", message, re.I))
@@ -478,11 +532,12 @@ class ResumeCoach:
         elif asks_research and not company:
             result.answer = "Which company should I research?"
             result.clarification = "company"
+        elif wants_research and not sources and not jd:
+            result.answer = "I couldn’t verify public hiring information. Paste the job description and I can tailor your resume to that posting."
+            result.clarification = "jd"
         elif wants_match and not jd and not sources:
             result.answer = "Paste the job description to compare this resume with the role."
             result.clarification = "jd"
-        elif wants_research and not sources and not jd:
-            result.answer = "I could not verify a hiring source for this company. Check the company name or paste its job description."
         elif analysis_only and not wants_edit and (matches or sources):
             result.answer += "Review the evidence and gaps below."
         elif not wants_edit:

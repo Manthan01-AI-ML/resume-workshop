@@ -28,7 +28,7 @@ $env:GOOGLE_CLOUD_PROJECT = 'demo-careerflow'
 .\.venv\Scripts\python -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8794
 ```
 
-Open [the local workshop](http://127.0.0.1:8794/). The first JD match may download the small embedding model. Set `EMBEDDING_CACHE` to reuse a prewarmed cache. `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` support another OpenAI-compatible endpoint. Company research uses first-party hiring guidance for Google and OpenAI and public Greenhouse boards for other supported companies. Set `TAVILY_API_KEY` for broader search. Hiring lookups receive only company and role information.
+Open [the local workshop](http://127.0.0.1:8794/). The first JD match may download the small embedding model. Set `EMBEDDING_CACHE` to reuse a prewarmed cache. `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` support another OpenAI-compatible endpoint with JSON Schema output. Company research uses first-party hiring guidance and public Greenhouse, Lever and Ashby job boards. Set `TAVILY_API_KEY` for broader web discovery. Hiring lookups receive company and role information. If research cannot find a source, paste the posting in chat to continue. Changing the employer clears an unchanged JD from the previous employer.
 
 Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 
