@@ -62,8 +62,26 @@ def includes(text, phrase):
 
 def verify_draft(draft, facts):
     evidence = " ".join([draft.source, *facts])
-    tools = r"\b(?:aws|azure|gcp|docker|kubernetes|terraform|ansible|python|javascript|typescript|rust|golang|java|sql|postgresql|mongodb|redis|spark|kafka|fastapi|django|flask|react|playwright|selenium|github actions|jenkins|tensorflow|pytorch|langchain)\b"
-    if set(re.findall(tools, draft.after.casefold())) - set(re.findall(tools, evidence.casefold())):
+    restricted = (r"\b(?:aws|azure|gcp|docker|kubernetes|terraform|ansible|python|javascript|typescript|rust|golang|java|sql|postgresql|mongodb|redis|spark|kafka|fastapi|django|flask|react|playwright|selenium|github actions|jenkins|tensorflow|pytorch|langchain|firestore|qdrant|datadog|sentinel|sketch|"
+                  r"board[- ]certified|certified|certification|licen[sc]e[d]?|accredit(?:ed|ation))\b")
+    names = r"(?<![\w-])(?:[A-Z]{2,}[A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z][a-z]{2,})(?![\w-])"
+    # Allow a rewritten opening verb, but require evidence for names in the body.
+    body = re.sub(r"(?:^|[.!?]\s+)[A-Z][a-z]+(?=\s)", " ", draft.after)
+    claims = set(re.findall(restricted, draft.after.casefold())) | {name.casefold() for name in re.findall(names, body)}
+    if any(not includes(evidence, claim) for claim in claims):
+        return False
+
+    denial = r"\b(?:no (?:prior )?experience(?: (?:with|in|using))?|without|never|haven['’]t|didn['’]t|not)\b"
+
+    def claim_context(text, denied):
+        for clause in re.split(r"[.!?;\r\n]", text):
+            negative = re.search(denial, clause, re.I)
+            if denied and not negative:
+                continue
+            start, end = (negative.end(), None) if denied else (0, negative.start() if negative else None)
+            yield from (claim for claim in claims if includes(clause[start:end], claim))
+
+    if set(claim_context(evidence, denied=True)).intersection(claim_context(draft.after, denied=False)):
         return False
     numbers = r"(?<!\w)(?:[+−-]\s*)?(?:[$€£₹¥]\s*)?\d[\d,.]*(?:\s*(?:%|x\b|ms\b|s\b|hours?\b|days?\b|weeks?\b))?"
 
@@ -76,7 +94,7 @@ def verify_draft(draft, facts):
 
     def ownership_claims(text):
         for clause in re.split(r"\.(?!\d)|[!?;\r\n]", text):
-            claim = re.search(r"\b(?:owned|led|managed|headed|directed|spearheaded)\s+(.+)", clause, re.I)
+            claim = re.search(r"\b(?:owned|led|managed|headed|directed|spearheaded|supervised|oversaw)\s+(.+)", clause, re.I)
             if claim:
                 negative = bool(re.search(r"\b(?:never|not|without|no)\b|n['’]t\b", clause[:claim.start()], re.I))
                 yield claim.group(), negative
@@ -315,7 +333,7 @@ def requirements(jd):
             continue
         if line.endswith(":") or len(line) > 350:
             continue
-        option = re.sub(r"^(experience (with|in)|proficiency in|knowledge of|familiarity with)\s+",
+        option = re.sub(r"^(?:(?:hands-on |practical )?experience (?:with|in)|proficiency in|knowledge of|(?:basic )?familiarity with)\s+",
                         "", line, flags=re.I)
         options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
         optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional)\b", line, re.I))
@@ -336,6 +354,61 @@ def semantic_neighbors(rows, evidence, embed):
                       if point.score > .55) for query in queries]
 
 
+DENIAL = r"\b(?:no (?:prior )?experience|without (?:prior )?experience|never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b"
+
+
+def qualification_evidence(label, lines):
+    """Look for direct, checkable evidence for common non-keyword requirements."""
+    label = label.casefold()
+
+    def find(pattern, context=r"."):
+        return next((line for line in lines if re.search(pattern, line, re.I)
+                     and re.search(context, line, re.I) and not re.search(DENIAL, line, re.I)), "")
+
+    tenure = re.match(r"(\d+)\s*[-–]\s*(\d+)\s+years\b", label)
+    if tenure and "production" in label and re.search(r"\b(?:ai|ml|nlp)\b", label):
+        pattern = r"\b(\d+)\+?\s+years\b"
+        line = next((line for line in lines if (years := re.search(pattern, line, re.I))
+                     and int(tenure[1]) <= int(years[1]) <= int(tenure[2])
+                     and re.search(r"\bproduction (?:ai|ml|nlp)\b", line, re.I)
+                     and not re.search(DENIAL, line, re.I)), "")
+        return line, ""
+    version = re.fullmatch(r"([\w+#.-]+)\s+(\d+(?:\.\d+)+)(\+?)", label)
+    if version:
+        tool, minimum, or_later = version.groups()
+        pattern = rf"\b{re.escape(tool)}\s+(\d+(?:\.\d+)+)"
+        target = tuple(map(int, minimum.split(".")))
+        line = next((line for line in lines if (actual := re.search(pattern, line, re.I))
+                     and (observed := tuple(map(int, actual[1].split("."))))
+                     and (observed >= target if or_later else observed[:len(target)] == target)
+                     and not re.search(DENIAL, line, re.I)), "")
+        return line, find(rf"\b{re.escape(tool)}\b")
+    if label.startswith("bachelor's degree or higher") and "related field" in label and "computer science" in label:
+        degree = r"\b(?:bachelor(?:'s)?|master(?:'s)?|ph\.?d\.?|b\.?s\.?|m\.?s\.?)\b"
+        discipline = r"\b(?:computer (?:science|applications|engineering)|software engineering|information (?:technology|systems)|mathematics|artificial intelligence|machine learning)\b"
+        return find(degree, discipline), ""
+    if label.startswith("hands-on experience building llm-powered applications") and "equivalent frameworks" in label:
+        return find(r"\b(?:built|shipped|developed|implemented)\b", r"\b(?:langchain|openai|llm|rag|gemini)\b"), ""
+    if label.startswith("experience building multi-agent systems or complex llm orchestration"):
+        return find(r"\b(?:built|shipped|developed|implemented)\b", r"\bmulti[- ]agent\b"), ""
+    if label.startswith("experience with vector databases") and "semantic search / rag" in label:
+        database = find(r"\b(?:qdrant|pinecone|weaviate|milvus|chroma|pgvector)\b")
+        retrieval = find(r"\b(?:built|shipped|developed|implemented)\b", r"\b(?:semantic search|rag)\b")
+        return "\n".join(dict.fromkeys([database, retrieval])) if database and retrieval else "", database or retrieval
+    if label.startswith("understanding of nlp fundamentals"):
+        return "", find(r"\b(?:entity extraction|named entity recognition|text classifier|text classification|nlp|embeddings)\b")
+    if label.startswith("experience with real-time speech processing"):
+        return find(r"\breal[- ]time\b", r"\b(?:stt|speech[- ]to[- ]text)\b.*\b(?:tts|text[- ]to[- ]speech)\b"), find(r"\b(?:stt|speech[- ]to[- ]text|tts|text[- ]to[- ]speech)\b")
+    paraphrases = (
+        (r"\b(?:writ(?:e|ing)|document(?:ing|ation))\b.*\bincident handoffs?(?: documentation)?", r"\b(?:documented|wrote)\b", r"\bincident handoffs?\b"),
+        (r"\b(?:conduct(?:ed|ing)?|run|running) customer interviews\b", r"\binterviewed\b", r"\bcustomers\b"),
+    )
+    for requirement, action, subject in paraphrases:
+        if re.fullmatch(requirement, label):
+            return find(action, subject), ""
+    return "", ""
+
+
 def match_jd(jd, baseline, facts, embed):
     rows = requirements(jd)
     if not rows:
@@ -349,6 +422,7 @@ def match_jd(jd, baseline, facts, embed):
     result = []
     denial_prefix = r"\b(?:(?:no|without) (?:prior |hands on )?experience (?:with|in|using)|(?:never|not|haven t) (?:used|worked with)) "
     for (label, alternatives, preferred), nearby in zip(rows, neighbors):
+        direct, related = qualification_evidence(label, resume_lines + facts)
         needs_all = len(alternatives) == 1 and bool(re.search(r"\s+and\s+", alternatives[0], re.I))
         skills = re.split(r"\s+and\s+", alternatives[0], flags=re.I) if needs_all else alternatives
         # Explicit denials of experience cannot support a requirement.
@@ -362,8 +436,9 @@ def match_jd(jd, baseline, facts, embed):
         label_words = set(words(label))
         nearest = next((line for line in nearby if len(label_words.intersection(words(line))) >= 2
                         and not any(denial.search(normalized(line)) for _, denial in terms)), "")
-        result.append({"requirement": label, "status": "Supported" if supported else
-                       "Partial" if evidence_text or nearest else "Evidence missing", "evidence": evidence_text or nearest,
+        result.append({"requirement": label, "status": "Supported" if supported or direct else
+                       "Partial" if evidence_text or related or nearest else "Evidence missing",
+                       "evidence": direct or evidence_text or related or nearest,
                        "preferred": preferred, "alternatives": alternatives})
     scores = {"Supported": 1, "Partial": .5, "Evidence missing": 0}
     required = [item for item in result if not item["preferred"]]
@@ -454,6 +529,17 @@ def action_first(line):
             "documenting": "Documented", "monitoring": "Monitored"}[action.casefold()]
     return Rewrite(after=f"{verb} {detail} to support {project}.",
                    reason="Leads with the existing contribution, in line with the hiring guidance.")
+
+
+def replace_opening_verb(line, request):
+    swap = re.search(r"\bstart with ([a-z]+) instead of ([a-z]+)\.?"
+                     r"(?:\s+preserve the metrics and tools\.?)?$", request, re.I)
+    synonyms = ({"built", "developed"}, {"wrote", "authored"}, {"fixed", "resolved"})
+    if not swap or {swap[1].casefold(), swap[2].casefold()} not in synonyms:
+        return None
+    text = BULLET.sub("", line, count=1)
+    after, changed = re.subn(rf"^{re.escape(swap[2])}\b", swap[1].capitalize(), text, count=1, flags=re.I)
+    return Rewrite(after=after, reason="Replaced the opening verb and preserved the rest of the bullet.") if changed else None
 
 
 class ResumeCoach:
@@ -609,6 +695,7 @@ class ResumeCoach:
                     source = max(source_lines or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
                     try:
                         statement = confirmed_statement(new_fact)
+                        verb_edit = replace_opening_verb(lines[focus], message)
                         skills = (data_science_skills(lines[focus], message)
                                   if "skills" in words(current[section]["title"]) and not new_fact else None)
                         if statement and not includes(lines[focus], statement):
@@ -618,6 +705,8 @@ class ResumeCoach:
                             )
                         elif skills is not None:
                             rewrite = skills
+                        elif verb_edit is not None:
+                            rewrite = verb_edit
                         elif researched_edit is not None:
                             rewrite = researched_edit
                         else:

@@ -323,3 +323,52 @@ def test_matching_falls_back_to_labeled_exact_evidence_when_embeddings_fail():
     assert "Showing exact evidence only" in result.answer
     assert result.score == 50
     assert [row["status"] for row in result.matches] == ["Supported", "Evidence missing"]
+
+
+@pytest.mark.parametrize("requirement,resume,expected", [
+    ("Hands-on experience with dbt", "Built dbt models for revenue reporting.", "Supported"),
+    ("Python 3.11+", "Used Python 3.10 in production.", "Partial"),
+    ("Python 3.11+", "Used Python 3.12.2 in production.", "Supported"),
+    ("Conducting customer interviews", "Interviewed 16 customers about onboarding.", "Supported"),
+    ("Conducting customer interviews", "Summarized notes from customer interviews.", "Evidence missing"),
+    ("Writing incident handoff documentation", "Documented incident handoffs during releases.", "Supported"),
+    ("Bachelor's degree or higher in Computer Science or a related field",
+     "Master of Science in Computer Applications", "Supported"),
+    ("Bachelor's degree or higher in Computer Science or a related field",
+     "Bachelor of Art History", "Evidence missing"),
+    ("Experience building multi-agent systems or complex LLM orchestration",
+     "Watched a course on multi-agent systems.", "Evidence missing"),
+])
+def test_matching_distinguishes_direct_and_related_evidence(requirement, resume, expected):
+    from agents import match_jd
+
+    rows, _ = match_jd(requirement, [{"text": resume}], [], None)
+    assert rows[0]["status"] == expected
+
+
+@pytest.mark.parametrize("source,rewrite", [
+    ("Coordinated patient handoffs and recorded care documentation in Epic.",
+     "Coordinated patient handoffs as a board-certified nurse."),
+    ("Redesigned account setup in Figma.", "Redesigned account setup with Moqups."),
+    ("Redesigned account setup in Figma.", "Supervised the team that redesigned account setup in Figma."),
+    ("No experience with Sentinel. Maintained alert triage notes.",
+     "Maintained alert triage notes and used Sentinel in production."),
+])
+def test_generated_edits_cannot_add_unverified_credentials_tools_or_ownership(source, rewrite):
+    assert verify_draft(Draft(source, "", source), [])
+    assert not verify_draft(Draft(rewrite, "", source), [])
+
+
+def test_explicit_synonymous_verb_replacement_preserves_other_claims_without_model():
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("A targeted wording substitution requires no generation")
+
+    sections = [{"title": "Experience", "text": "• Built 12 models in Python.\n• Wrote deployment guides."}]
+    turn, metrics = ResumeCoach(model=unexpected_model).respond(
+        "Rewrite the first Experience bullet. Start with Developed instead of Built. Preserve the metrics and tools.",
+        "", "", None, sections, sections, {}, None, [],
+    )
+    assert metrics["model_calls"] == 0
+    assert turn.draft.after == "• Developed 12 models in Python.\n• Wrote deployment guides."

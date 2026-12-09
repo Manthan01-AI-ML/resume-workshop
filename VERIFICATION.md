@@ -1,20 +1,21 @@
 # Careerflow assignment verification
 
-Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
+Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. The browser regression suite uses synthetic resumes. A separate accuracy audit also used one private resume and its target posting locally.
 
-The latest suite passed **133 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+The latest suite passed **147 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
 
 ## Reviewer workflow and evidence accuracy
 
 - The first-run sample opens a private workspace with a fictional resume and a preloaded job description. It uses the same match and edit paths as an imported resume.
 - An explicit phrase such as “No experience with Sentinel” no longer counts as support. Joint requirements can draw on different lines. A check for Python and SQL gets full credit only when both have evidence.
 - If semantic retrieval is unavailable, the app shows exact evidence and labels that limited result. Browser and automated checks use synthetic resumes. The scoring rules are evidence heuristics and do not establish hiring outcomes.
+- A separate local accuracy audit labeled 47 requirements before running the app across one real posting and eight fictional resume and job-description pairs. The labels distinguish direct evidence, partial evidence and missing evidence. Version requirements, credentials and implementation experience receive full credit only when their rule finds the corresponding evidence. The audit covers a small sample and does not establish accuracy on unseen postings.
 
 ## Company coverage and edit grounding
 
 - Public role discovery was verified against Palantir on Lever, Linear on Ashby, and Figma and Anthropic on Greenhouse. A board without a matching employer slug is rejected. Web search with Tavily remains configurable.
 - For an employer without a matched source, a pasted JD resumes the earlier request. A new employer does not inherit an unchanged JD from the previous employer. Tests cover both paths.
-- Draft validation rejects known technology names absent from the source and confirmed facts. For example, support for Docker does not establish experience with Kubernetes. This check covers a bounded vocabulary.
+- Draft validation checks known tools, newly introduced names, license and certification terms, explicit denials and expanded ownership verbs against the source and confirmed facts. The checks cover a bounded vocabulary and structured claim patterns.
 
 ## Release hardening
 
