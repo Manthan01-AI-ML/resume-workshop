@@ -1,7 +1,9 @@
 from difflib import SequenceMatcher
+from hashlib import sha256
 import os
 import re
 from pathlib import Path
+from secrets import compare_digest, token_urlsafe
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
@@ -17,6 +19,17 @@ from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, parse_resume
 from storage import apply_proposal, create_resume, read, resume_version, update_job
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
+SESSION_COOKIE = "careerflow_session"
+
+
+def session_digest(token):
+    return sha256(token.encode()).hexdigest()
+
+
+def workspace_back(path):
+    if path == "/resumes":
+        return "/"
+    return path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
 
 
 def recent_turns(resume, count=18):
@@ -30,6 +43,8 @@ async def submitted_target_fields(request: Request):
 
 def section_diff(before, after):
     old, new = before.splitlines(), after.splitlines()
+    if max(len(old), len(new)) > 500:
+        return [(before, after)] if before != after else []
     edits = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
     return [
         ("\n".join(old[a:b]), "\n".join(new[c:d]))
@@ -39,19 +54,33 @@ def section_diff(before, after):
 
 def create_app(db=None, coach=None):
     if db is None:
-        db = firestore.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT", "demo-careerflow"))
+        project = os.environ.get("GOOGLE_CLOUD_PROJECT")
+        if not project and not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            raise RuntimeError("Set FIRESTORE_EMULATOR_HOST for local use or GOOGLE_CLOUD_PROJECT for Cloud Firestore.")
+        db = firestore.Client(project=project or "demo-careerflow")
     if coach is None:
         coach = ResumeCoach()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+    def workspace(request: Request, resume_id: UUID):
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
+            raise HTTPException(404, "This workspace is unavailable in this browser session.")
+        resume = db.collection("resumes").document(resume_id.hex)
+        state = read(resume)
+        if not compare_digest(state.get("owner", ""), session_digest(token)):
+            raise HTTPException(404, "This workspace is unavailable in this browser session.")
+        return resume, state
+
     def render(request, status=200, **context):
-        return templates.TemplateResponse(request, "resume.html", context, status_code=status)
+        return templates.TemplateResponse(request, "resume.html", context, status_code=status,
+                                          headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     @app.exception_handler(StarletteHTTPException)
     def show_error(request, error):
         path = request.url.path
-        back = path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
-        if path == "/resumes" or (error.status_code == 404 and back == path and not request.url.query):
+        back = workspace_back(path)
+        if error.status_code == 404 and (error.detail.startswith("This workspace") or (back == path and not request.url.query)):
             back = "/"
         return render(request, error.status_code, error=error.detail, back=back)
 
@@ -74,27 +103,32 @@ def create_app(db=None, coach=None):
     @app.exception_handler(GoogleAPICallError)
     def database_error(request, _error):
         return render(request, 503, error="Storage is unavailable. Retry when it reconnects.",
-                      back=request.url.path.removesuffix("/apply").removesuffix("/preview").removesuffix("/chat"))
+                      back=workspace_back(request.url.path))
 
     @app.get("/")
     def home(request: Request):
         return render(request)
 
     @app.post("/resumes")
-    def upload(file: UploadFile):
+    def upload(request: Request, file: UploadFile):
         try:
             data = file.file.read(MAX_UPLOAD + 1)
             sections = parse_resume(file.filename or "", data)
         except ResumeImportError as error:
             raise HTTPException(422, str(error)) from error
         filename = Path(file.filename.replace("\\", "/")).name[:160]
-        resume_id = create_resume(db, filename, sections)
-        return RedirectResponse(f"/resumes/{resume_id}", status_code=303)
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
+            token = token_urlsafe(32)
+        resume_id = create_resume(db, filename, sections, session_digest(token))
+        response = RedirectResponse(f"/resumes/{resume_id}", status_code=303)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https")
+        return response
 
     @app.get("/resumes/{resume_id}")
-    def view_resume(request: Request, resume_id: UUID, version: int | None = None, compare: int | None = None):
-        resume = db.collection("resumes").document(resume_id.hex)
-        state = read(resume)
+    def view_resume(request: Request, access=Depends(workspace), version: int | None = None, compare: int | None = None):
+        resume, state = access
         current = state["active"]
         selected = current if version is None else version
         if not 1 <= selected <= current:
@@ -112,9 +146,8 @@ def create_app(db=None, coach=None):
                       job=state, turns=reversed(recent_turns(resume)))
 
     @app.post("/resumes/{resume_id}/preview")
-    def preview(resume_id: UUID, base: int = Form(), section: int = Form(), text: str = Form()):
-        resume = db.collection("resumes").document(resume_id.hex)
-        state = read(resume)
+    def preview(access=Depends(workspace), base: int = Form(), section: int = Form(), text: str = Form()):
+        resume, state = access
         if state["active"] != base:
             raise HTTPException(409, "A newer version was saved. Open it and try the edit again.")
         sections = read(resume_version(resume, base))["sections"]
@@ -135,10 +168,10 @@ def create_app(db=None, coach=None):
         return RedirectResponse(f"/resumes/{resume.id}/proposals/{proposal_id}", status_code=303)
 
     @app.post("/resumes/{resume_id}/chat")
-    def chat(resume_id: UUID, message: str = Form(max_length=15000), company: str | None = Form(None, max_length=100),
+    def chat(access=Depends(workspace), message: str = Form(max_length=15000), company: str | None = Form(None, max_length=100),
              jd: str | None = Form(None, max_length=12000), section: str = Form("", max_length=12),
              confirmed: str = Form("", max_length=500), target_fields: set[str] = Depends(submitted_target_fields)):
-        resume = db.collection("resumes").document(resume_id.hex)
+        resume, initial = access
         message, confirmed = message.strip(), confirmed.strip()
         if not message:
             raise HTTPException(422, "Enter a message before sending.")
@@ -167,18 +200,20 @@ def create_app(db=None, coach=None):
         # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
         company = inferred_company or reply_company or ((company or "").strip() if "company" in target_fields else None)
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
+        sections = read(resume_version(resume, initial["active"]))["sections"]
+        if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
+            raise HTTPException(422, "Choose a section from this resume.")
         state = update_job(db.transaction(), resume, company, jd)
         base, revision = state["active"], state.get("job_revision", 0)
-        sections = read(resume_version(resume, base))["sections"]
-        baseline = read(resume_version(resume, 1))["sections"]
+        if base != initial["active"]:
+            sections = read(resume_version(resume, base))["sections"]
+        baseline = sections if base == 1 else read(resume_version(resume, 1))["sections"]
         previous = None
         same_context = last.get("job_revision", 0) == revision and last.get("base") == base
         if same_context and last.get("proposal"):
             candidate = read(resume.collection("proposals").document(last["proposal"]))
             if candidate["base"] == base and "applied" not in candidate:
                 previous = candidate
-        if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
-            raise HTTPException(422, "Choose a section from this resume.")
         selected = int(section) if section else choose_section(request_text, sections)
         if same_context and pending == "section":
             label = message.casefold().rstrip(".!?").removeprefix("the ").removesuffix(" please").rstrip(",").removesuffix(" section")
@@ -218,7 +253,8 @@ def create_app(db=None, coach=None):
             selected = result.section
         data = {
             "message": message, "answer": result.answer, "agents": result.agents,
-            "sources": result.sources, "matches": result.matches, "score": result.score,
+            "sources": result.sources, "matches": [{**item, "evidence": item["evidence"][:1000]} for item in result.matches],
+            "score": result.score,
             "company": state.get("company", ""), "job_revision": revision, "base": base,
             "section": selected, "confirmed": confirmed, "metrics": metrics,
             "needs_fact": result.needs_fact,
@@ -249,18 +285,17 @@ def create_app(db=None, coach=None):
         return RedirectResponse(f"/resumes/{resume.id}#conversation", status_code=303)
 
     @app.get("/resumes/{resume_id}/proposals/{proposal_id}")
-    def proposal(request: Request, resume_id: UUID, proposal_id: UUID):
-        resume = db.collection("resumes").document(resume_id.hex)
+    def proposal(request: Request, proposal_id: UUID, access=Depends(workspace)):
+        resume, state = access
         change = read(resume.collection("proposals").document(proposal_id.hex))
-        state = read(resume)
         stale = state["active"] != change["base"] or state.get("job_revision", 0) != change.get("job_revision", 0)
         return render(request, proposal=change, proposal_id=proposal_id.hex,
                       changed_lines=section_diff(change["before"], change["after"]),
                       resume_id=resume.id, stale=stale)
 
     @app.post("/resumes/{resume_id}/proposals/{proposal_id}/apply")
-    def apply(resume_id: UUID, proposal_id: UUID):
-        resume = db.collection("resumes").document(resume_id.hex)
+    def apply(proposal_id: UUID, access=Depends(workspace)):
+        resume, _ = access
         proposal_ref = resume.collection("proposals").document(proposal_id.hex)
         apply_proposal(db.transaction(), resume, proposal_ref)
         return RedirectResponse(f"/resumes/{resume.id}", status_code=303)

@@ -15,10 +15,10 @@ def resume_version(resume, version):
     return resume.collection("versions").document(str(version))
 
 
-def create_resume(db, filename, sections):
+def create_resume(db, filename, sections, owner):
     resume = db.collection("resumes").document(uuid4().hex)
     batch = db.batch()
-    batch.create(resume, {"active": 1, "filename": filename, "job_revision": 0})
+    batch.create(resume, {"active": 1, "filename": filename, "job_revision": 0, "owner": owner})
     batch.create(resume_version(resume, 1), {"sections": sections})
     batch.commit()
     return resume.id

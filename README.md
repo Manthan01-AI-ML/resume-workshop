@@ -1,15 +1,17 @@
-# Resume workshop
+# Resume Workshop — Career Flow Assignment
 
 Import a PDF or DOCX, chat with three resume specialists, review a source-backed edit, and apply it as a new version. The browser and HTTP tests use the same FastAPI endpoints. The editor also supports manual edits through the same Apply path.
 
 ## Run locally
 
-Use Python 3.11+, Node.js compatible with Firebase CLI, Java 21 and a local language model. The Firestore emulator uses a demo project and runs without cloud credentials.
+Use Python 3.12, Node.js 24, Java 21 and a local language model. The Firestore emulator uses a demo project and runs without cloud credentials.
 
 ```powershell
+git clone https://github.com/Manthan01-AI-ML/resume-workshop.git
+cd resume-workshop
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
-npx.cmd --yes firebase-tools emulators:start --only firestore --project demo-careerflow
+npx.cmd --yes firebase-tools@15.38.1 emulators:start --only firestore --project demo-careerflow
 ```
 
 In a second terminal, start [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) with [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Replace the two paths with your downloaded executable and model:
@@ -28,7 +30,7 @@ $env:GOOGLE_CLOUD_PROJECT = 'demo-careerflow'
 
 Open [the local workshop](http://127.0.0.1:8794/). The first JD match may download the small embedding model. Set `EMBEDDING_CACHE` to reuse a prewarmed cache. `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` support another OpenAI-compatible endpoint. Company research uses first-party hiring guidance for Google and OpenAI and public Greenhouse boards for other supported companies. Set `TAVILY_API_KEY` for broader search. Hiring lookups receive only company and role information.
 
-Use this as a localhost demo with synthetic resumes. Public multi-user deployment would require authentication and per-user access checks. Browser refresh retains versions while the emulator is running. Use Firebase CLI import/export to retain emulator data across emulator restarts.
+Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 
 ## Follow one edit through the code
 
@@ -53,11 +55,11 @@ For the exact company sample, start with a fresh workspace and send **Optimize m
 With the emulator running and `FIRESTORE_EMULATOR_HOST` set:
 
 ```powershell
-.\.venv\Scripts\python -m pip install pytest httpx
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python -m pytest -q
 ```
 
-The tests build synthetic PDF and DOCX inputs. Tests use controlled model and research replies where exact assertions matter. See [verification](VERIFICATION.md) for live checks, timing and remaining limitations.
+GitHub Actions runs this suite against a fresh Firestore emulator on pushes and pull requests. The tests build synthetic PDF and DOCX inputs and use controlled model and research replies where exact assertions matter. See [verification](VERIFICATION.md) for browser checks and remaining limitations.
 
 ## Responsible use of AI
 

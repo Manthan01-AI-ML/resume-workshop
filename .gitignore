@@ -2,3 +2,5 @@
 __pycache__/
 .pytest_cache/
 *-debug.log
+.env
+test-results.xml
