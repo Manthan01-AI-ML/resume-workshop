@@ -325,6 +325,17 @@ def requirements(jd):
     return list(rows.values())[:18]
 
 
+def semantic_neighbors(rows, evidence, embed):
+    vectors = embed(tuple(evidence))
+    queries = embed(tuple(row[0] for row in rows))
+    with closing(QdrantClient(":memory:")) as index:
+        index.create_collection("resume", vectors_config=models.VectorParams(
+            size=len(vectors[0]), distance=models.Distance.COSINE))
+        index.upsert("resume", [models.PointStruct(id=i, vector=vector) for i, vector in enumerate(vectors)])
+        return [tuple(evidence[point.id] for point in index.query_points("resume", query=query, limit=3).points
+                      if point.score > .55) for query in queries]
+
+
 def match_jd(jd, baseline, facts, embed):
     rows = requirements(jd)
     if not rows:
@@ -334,23 +345,26 @@ def match_jd(jd, baseline, facts, embed):
     if not evidence:
         return [], None
     exact_lines = [(line, f" {normalized(line)} ") for line in resume_lines + facts]
-    vectors = embed(tuple(evidence))
-    queries = embed(tuple(row[0] for row in rows))
+    neighbors = semantic_neighbors(rows, evidence, embed) if embed is not None else [()] * len(rows)
     result = []
-    with closing(QdrantClient(":memory:")) as index:
-        index.create_collection("resume", vectors_config=models.VectorParams(
-            size=len(vectors[0]), distance=models.Distance.COSINE))
-        index.upsert("resume", [models.PointStruct(id=i, vector=vector)
-                                for i, vector in enumerate(vectors)])
-        for (label, alternatives, preferred), query in zip(rows, queries):
-            points = index.query_points("resume", query=query, limit=3).points
-            terms = [f" {phrase} " for item in alternatives if (phrase := normalized(item))]
-            exact = next((line for line, normalized_line in exact_lines if any(term in normalized_line for term in terms)), "")
-            nearest = next((evidence[point.id] for point in points
-                            if point.score > .55 and len(set(words(label)) & set(words(evidence[point.id]))) >= 2), "")
-            result.append({"requirement": label, "status": "Supported" if exact else
-                           "Partial" if nearest else "Evidence missing", "evidence": exact or nearest,
-                           "preferred": preferred, "alternatives": alternatives})
+    denial_prefix = r"\b(?:(?:no|without) (?:prior |hands on )?experience (?:with|in|using)|(?:never|not|haven t) (?:used|worked with)) "
+    for (label, alternatives, preferred), nearby in zip(rows, neighbors):
+        needs_all = len(alternatives) == 1 and bool(re.search(r"\s+and\s+", alternatives[0], re.I))
+        skills = re.split(r"\s+and\s+", alternatives[0], flags=re.I) if needs_all else alternatives
+        # Explicit denials of experience cannot support a requirement.
+        terms = [(f" {phrase} ", re.compile(denial_prefix + re.escape(phrase) + r"(?!\S)"))
+                 for item in skills if (phrase := normalized(item))]
+        hits = [next((line for line, normalized_line in exact_lines
+                      if term in normalized_line and not denial.search(normalized_line)), "")
+                for term, denial in terms]
+        supported = all(hits) if needs_all and hits else any(hits)
+        evidence_text = "\n".join(dict.fromkeys(filter(None, hits))) if needs_all else next(filter(None, hits), "")
+        label_words = set(words(label))
+        nearest = next((line for line in nearby if len(label_words.intersection(words(line))) >= 2
+                        and not any(denial.search(normalized(line)) for _, denial in terms)), "")
+        result.append({"requirement": label, "status": "Supported" if supported else
+                       "Partial" if evidence_text or nearest else "Evidence missing", "evidence": evidence_text or nearest,
+                       "preferred": preferred, "alternatives": alternatives})
     scores = {"Supported": 1, "Partial": .5, "Evidence missing": 0}
     required = [item for item in result if not item["preferred"]]
     score = round(100 * sum(scores[item["status"]] for item in required) / len(required)) if required else None
@@ -495,8 +509,9 @@ class ResumeCoach:
         try:
             rows, score = match_jd(state["jd"], state["original"], state["match_facts"], self.embed)
             return rows, score, ""
-        except (OSError, ValueError, RuntimeError):
-            return [], None, "Resume evidence retrieval is temporarily unavailable. "
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError):
+            rows, score = match_jd(state["jd"], state["original"], state["match_facts"], None)
+            return rows, score, "Semantic lookup is unavailable. Showing exact evidence only.\n\n"
 
     def enhance(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
                 new_fact, route, research, matching):

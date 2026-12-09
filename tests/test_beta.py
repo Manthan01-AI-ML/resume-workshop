@@ -269,3 +269,57 @@ def test_switching_company_does_not_use_the_previous_role_jd(carried_jd):
         page = client.get(path).text
     assert "Paste the job description" in page
     assert 'name="jd" rows="3" maxlength="12000"></textarea>' in page
+
+
+@pytest.mark.parametrize("resume,requirement,expected", [
+    ("No experience with Azure Sentinel. Maintained triage notes.", "Azure Sentinel", "Evidence missing"),
+    ("I have never used Sentinel.", "Sentinel", "Evidence missing"),
+    ("Used Splunk; no experience with Sentinel.", "Splunk or Sentinel", "Supported"),
+    ("Used Sentinel for alert triage.", "Sentinel", "Supported"),
+])
+def test_explicit_negation_does_not_count_as_skill_evidence(resume, requirement, expected):
+    from agents import match_jd
+
+    rows, score = match_jd(requirement, [{"text": resume}], [], lambda texts: [[1.0] for _ in texts])
+    assert rows[0]["status"] == expected
+    assert score == (100 if expected == "Supported" else 0)
+
+
+def test_sample_opens_a_private_workspace_with_preloaded_jd(browser):
+    assert "Try sample resume" in browser.get("/").text
+    response = browser.post("/resumes/sample")
+    assert response.status_code == 303
+    path = response.headers["location"]
+    page = browser.get(path).text
+    assert "Avery Brooks" in page and "Job description added" in page
+    assert "Kubernetes" in page and "Birch Systems" in page
+    other = TestClient(browser.app, follow_redirects=False)
+    assert other.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("resume,expected,score", [
+    ("Python\nSQL", "Supported", 100),
+    ("Python\nNo experience with SQL", "Partial", 50),
+    ("No experience with Python\nNo experience with SQL", "Evidence missing", 0),
+])
+def test_joint_skills_can_be_supported_across_different_resume_lines(resume, expected, score):
+    from agents import match_jd
+
+    rows, actual = match_jd("Proficiency in Python and SQL", [{"text": resume}], [], lambda texts: [[1.0] for _ in texts])
+    assert rows[0]["status"] == expected
+    assert actual == score
+
+
+def test_matching_falls_back_to_labeled_exact_evidence_when_embeddings_fail():
+    from agents import ResumeCoach
+
+    def unavailable(_texts):
+        raise OSError("embedding model unavailable")
+
+    sections = [{"title": "Skills", "text": "Python\nNo experience with Kubernetes"}]
+    result, _ = ResumeCoach(embed=unavailable).respond(
+        "Check job match", "", "Python\nKubernetes", None, sections, sections, {}, None, [],
+    )
+    assert "Showing exact evidence only" in result.answer
+    assert result.score == 50
+    assert [row["status"] for row in result.matches] == ["Supported", "Evidence missing"]

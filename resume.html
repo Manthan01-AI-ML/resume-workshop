@@ -107,6 +107,8 @@
     .file-picker input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
     .file-picker .meta { font-weight: 400; margin-top: .3rem; }
     .upload button { width: 100%; margin-top: 1rem; }
+    .sample-option { border-top: 1px solid var(--control); margin-top: 1.25rem; padding-top: .9rem; }
+    .sample-option p { margin: .5rem 0 0; }
     .workspace {
       display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
       gap: clamp(1rem, 2.5vw, 1.5rem); align-items: start; margin-top: 1rem;
@@ -415,15 +417,21 @@
         <h1>Start with your resume.</h1>
         <p>Upload your resume, add a target role, and review each suggested edit before saving.</p>
       </div>
-      <form class="upload" method="post" action="/resumes" enctype="multipart/form-data">
-        <h2>Import a resume</h2>
-        <label class="file-picker" for="resume-file">
-          <input id="resume-file" name="file" type="file" accept=".pdf,.docx" aria-label="Resume file" aria-describedby="file-note" required>
-          <strong id="file-name">Choose a file</strong>
-          <span class="meta" id="file-note">PDF or DOCX · Up to 4 MB</span>
-        </label>
-        <button data-pending="Importing resume…">Upload resume</button>
-      </form>
+      <div class="upload">
+        <form method="post" action="/resumes" enctype="multipart/form-data">
+          <h2>Import a resume</h2>
+          <label class="file-picker" for="resume-file">
+            <input id="resume-file" name="file" type="file" accept=".pdf,.docx" aria-label="Resume file" aria-describedby="file-note" required>
+            <strong id="file-name">Choose a file</strong>
+            <span class="meta" id="file-note">PDF or DOCX · Up to 4 MB</span>
+          </label>
+          <button data-pending="Importing resume…">Upload resume</button>
+        </form>
+        <form class="sample-option" method="post" action="/resumes/sample">
+          <button class="subtle" data-pending="Opening sample…">Try sample resume</button>
+          <p class="meta">Includes a fictional resume and backend engineer job description.</p>
+        </form>
+      </div>
     </div>
   {% endif %}
 </main>

@@ -30,6 +30,14 @@ $env:GOOGLE_CLOUD_PROJECT = 'demo-careerflow'
 
 Open [the local workshop](http://127.0.0.1:8794/). The first JD match may download the small embedding model. Set `EMBEDDING_CACHE` to reuse a prewarmed cache. `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` support another OpenAI-compatible endpoint with JSON Schema output. Company research uses first-party hiring guidance and public Greenhouse, Lever and Ashby job boards. Set `TAVILY_API_KEY` for broader web discovery. Hiring lookups receive company and role information. If research cannot find a source, paste the posting in chat to continue. Changing the employer clears an unchanged JD from the previous employer.
 
+## First-run walkthrough
+
+1. Click **Try sample resume** to open a fictional backend resume with a JD already filled in.
+2. Click **Check job match**, then **Send message**. Open **Requirement evidence** to see two supported requirements and Kubernetes as the gap.
+3. Ask **Make the first experience bullet more concise. Start with Reviewed.** Open **Review proposal** to inspect the evidence and changed line. Click **Apply edit**, reload, and compare with version 1.
+
+Use **New resume** to test PDF or DOCX upload separately.
+
 Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 
 ## Follow one edit through the code

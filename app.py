@@ -21,6 +21,13 @@ from storage import apply_proposal, create_resume, job_changes, read, resume_ver
 templates = Jinja2Templates(directory=Path(__file__).parent)
 SESSION_COOKIE = "careerflow_session"
 MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
+SAMPLE_RESUME = [
+    {"title": "Summary", "text": "Avery Brooks\nBackend engineer with experience building and supporting Python APIs."},
+    {"title": "Experience", "text": "Birch Systems | Backend Engineer\n- Supported a FastAPI rollout by reviewing logs.\n"
+                                     "- Used Python to automate deployment checks."},
+    {"title": "Skills", "text": "Python\nFastAPI\nDocker"},
+]
+SAMPLE_JD = "Backend Engineer\n\nRequired Qualifications\n- FastAPI\n- Python\n- Kubernetes"
 
 
 def session_digest(token):
@@ -28,7 +35,7 @@ def session_digest(token):
 
 
 def workspace_back(path):
-    if path == "/resumes":
+    if path in {"/resumes", "/resumes/sample"}:
         return "/"
     return path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
 
@@ -110,6 +117,20 @@ def create_app(db=None, coach=None):
     def home(request: Request):
         return render(request)
 
+    def open_workspace(request, filename, sections, jd=""):
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
+            token = token_urlsafe(32)
+        resume_id = create_resume(db, filename, sections, session_digest(token), jd)
+        response = RedirectResponse(f"/resumes/{resume_id}", status_code=303)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https")
+        return response
+
+    @app.post("/resumes/sample")
+    def sample(request: Request):
+        return open_workspace(request, "Avery Brooks — Sample Resume", SAMPLE_RESUME, SAMPLE_JD)
+
     @app.post("/resumes")
     def upload(request: Request, file: UploadFile):
         try:
@@ -118,14 +139,7 @@ def create_app(db=None, coach=None):
         except ResumeImportError as error:
             raise HTTPException(422, str(error)) from error
         filename = Path(file.filename.replace("\\", "/")).name[:160]
-        token = request.cookies.get(SESSION_COOKIE, "")
-        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
-            token = token_urlsafe(32)
-        resume_id = create_resume(db, filename, sections, session_digest(token))
-        response = RedirectResponse(f"/resumes/{resume_id}", status_code=303)
-        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https")
-        return response
+        return open_workspace(request, filename, sections)
 
     @app.get("/resumes/{resume_id}")
     def view_resume(request: Request, access=Depends(workspace), version: int | None = None, compare: int | None = None):

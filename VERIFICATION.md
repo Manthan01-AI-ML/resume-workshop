@@ -2,7 +2,13 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. All resumes used synthetic data.
 
-The latest suite passed **124 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+The latest suite passed **133 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+
+## Reviewer workflow and evidence accuracy
+
+- The first-run sample opens a private workspace with a fictional resume and a preloaded job description. It uses the same match and edit paths as an imported resume.
+- An explicit phrase such as “No experience with Sentinel” no longer counts as support. Joint requirements can draw on different lines. A check for Python and SQL gets full credit only when both have evidence.
+- If semantic retrieval is unavailable, the app shows exact evidence and labels that limited result. Browser and automated checks use synthetic resumes. The scoring rules are evidence heuristics and do not establish hiring outcomes.
 
 ## Company coverage and edit grounding
 
