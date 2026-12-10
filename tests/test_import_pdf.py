@@ -157,3 +157,30 @@ def test_rejected_pdfs_do_not_consume_import_capacity(browser):
         pdf.new_page().insert_text((40, 50), "Experience\nBuilt billing tools with Python.")
         payload = pdf.tobytes()
     assert browser.post("/resumes", files={"file": ("resume.pdf", payload)}).status_code == 303
+
+
+def test_wide_left_column_keeps_duties_separate_from_sidebar():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        page.insert_text((50, 100), "Design Experience")
+        page.insert_text((50, 122), "Product Designer")
+        page.insert_text((65, 155), "Designed an accessible approval workflow for finance teams.")
+        page.insert_text((65, 172), "Led usability sessions with partner teams.")
+        page.insert_text((390, 100), "Design Skills")
+        page.insert_text((390, 124), "Figma")
+        page.insert_text((390, 170), "Usability testing")
+        sections = parse_resume("wide-column.pdf", pdf.tobytes())
+
+    assert [item["title"] for item in sections] == ["Design Experience", "Design Skills"]
+    assert "approval workflow" in sections[0]["text"]
+    assert sections[1]["text"].splitlines() == ["Figma", "Usability testing"]
+
+
+def test_wrapped_skill_stays_a_single_phrase():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((50, 60), "Collections Skills")
+        page.insert_text((50, 80), "Loan administration, Rights\ndocumentation")
+        sections = parse_resume("wrapped.pdf", pdf.tobytes())
+
+    assert sections == [{"title": "Collections Skills", "text": "Loan administration, Rights documentation"}]

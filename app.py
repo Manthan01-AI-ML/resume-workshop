@@ -15,10 +15,12 @@ from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agents import ResumeCoach, choose_section, company_reply, target_company
-from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
+from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
+from resume_structure import structure_section
 from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
+templates.env.filters["resume_bullet"] = lambda line: BULLET.sub("", line, count=1)
 SESSION_COOKIE = "careerflow_session"
 SESSION_TOKEN = re.compile(r"[\w-]{43}", re.ASCII)
 MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
@@ -175,7 +177,8 @@ def create_app(db=None, coach=None):
         turns = recent_turns(resume)
         import_notice = state.get("import_details") if selected == current == 1 and compare is None and not turns else None
         return render(request, resume_id=resume.id, filename=state["filename"], import_notice=import_notice,
-                      current=current, version=selected, sections=sections, changes=changes, compare=compare,
+                      current=current, version=selected, sections=sections, section_views=[structure_section(section) for section in sections],
+                      changes=changes, compare=compare,
                       job=state, turns=reversed(turns))
 
     @app.post("/resumes/{resume_id}/preview")

@@ -36,9 +36,9 @@ Open [the local workshop](http://127.0.0.1:8794/). The first JD match may downlo
 2. Click **Check job match**, then **Send message**. Open **Requirement evidence** to see two supported requirements and Kubernetes as the gap.
 3. Ask **Make the first experience bullet more concise. Start with Reviewed.** Open **Review proposal** to inspect the evidence and changed line. Click **Apply edit**, reload, and compare with version 1.
 
-Use **New resume** to test PDF or DOCX upload separately.
+Use **New resume** to test PDF or DOCX upload separately. The sections panel shows experience by role, employer and stated dates, followed by duties. Education shows the qualification and institution. Skills stay grouped under any categories supplied by the resume. Use **Edit extracted text** to make a correction, preview it, then apply it as a new version. If a line is ambiguous, the panel preserves it for review.
 
-Try a scanned PDF to see the import receipt. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and checks OCR duplicates against individual text lines. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
+Try a scanned PDF to see the import receipt. The included English OCR recognizer runs locally after dependency installation. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and checks OCR duplicates against individual text lines. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
 
 Each app process has one PDF reader thread. It handles the full PDF lifecycle and admits one active import plus one waiting import. Further uploads receive a retry message. DOCX uploads proceed independently.
 

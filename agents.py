@@ -18,6 +18,7 @@ from openai import OpenAIError
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient, models
 from parsing import BULLET
+from resume_structure import section_kind
 
 
 class Rewrite(BaseModel):
@@ -588,7 +589,8 @@ def choose_section(message, sections):
             return i
     for tag in ("experience", "skills", "summary", "projects", "education"):
         if includes(message, tag):
-            return next((i for i, section in enumerate(sections) if includes(section["title"], tag)), None)
+            return next((i for i, section in enumerate(sections)
+                         if section_kind(section["title"]) == tag or includes(section["title"], tag)), None)
     return None
 
 

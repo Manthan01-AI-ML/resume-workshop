@@ -132,19 +132,33 @@
       gap: clamp(1rem, 2.5vw, 1.5rem); align-items: start; margin-top: 1rem;
     }
     .workspace > *, .comparison > * { min-width: 0; }
-    .workspace .document { grid-column: 2; }
+    .workspace .document { grid-column: 1; }
+    .workspace .chat-workspace { grid-column: 2; grid-row: 1; }
     .workspace.history-view .document { grid-column: 1 / -1; }
     .jump { display: none; }
     .document { background: var(--paper); border: 1px solid var(--line); border-radius: .85rem; }
     .panel-heading { padding: 1rem 1.25rem; }
     .panel-heading > :last-child { margin-bottom: 0; }
     .resume-section { border-top: 1px solid var(--line); }
-    .resume-section summary { min-height: 3.15rem; padding: .75rem 1.25rem; color: var(--ink); font-weight: 650; }
-    .resume-section summary:hover { background: var(--canvas); }
-    .resume-section summary .meta { float: right; margin-left: .5rem; font-weight: 500; }
+    .resume-section > summary { min-height: 3.15rem; padding: .75rem 1.25rem; color: var(--ink); font-weight: 650; }
+    .resume-section > summary:hover { background: var(--canvas); }
+    .resume-section > summary .meta { float: right; margin-left: .5rem; font-weight: 500; }
     .resume-section [data-open-label], .resume-section[open] [data-closed-label] { display: none; }
     .resume-section[open] [data-open-label] { display: inline; }
     .section-content { padding: 0 1.25rem 1.25rem; }
+    .resume-entry + .resume-entry { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+    .entry-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem 1rem; }
+    .entry-heading h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    .entry-heading p { margin: 0; overflow-wrap: anywhere; }
+    .entry-dates { font-size: .88rem; color: var(--muted); text-align: right; }
+    .entry-details { margin: .55rem 0 0; padding-left: 1.15rem; overflow-wrap: anywhere; }
+    .entry-details li + li { margin-top: .3rem; }
+    .skill-group + .skill-group { margin-top: .65rem; }
+    .skill-group h3 { margin: 0 0 .35rem; font-size: .9rem; }
+    .skill-list { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: 0; list-style: none; }
+    .skill-list li { padding: .2rem .55rem; border-radius: .35rem; background: var(--soft); color: var(--accent-dark); overflow-wrap: anywhere; }
+    .section-editor { margin-top: .7rem; }
+    .section-editor > summary { min-height: 2.75rem; padding-block: .55rem; color: var(--accent-dark); font-size: .9rem; }
     .resume-section textarea { field-sizing: content; max-height: 13rem; }
     .history a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     .history [aria-current] { color: var(--ink); font-weight: 700; text-decoration: none; }
@@ -207,13 +221,15 @@
       .landing-intro h1 { font-size: 2.45rem; }
       .upload { padding: 1.35rem; }
       .file-picker { min-height: 7.5rem; }
-      .workspace .document { grid-column: 1; }
+      .workspace .chat-workspace { grid-column: 1; grid-row: auto; }
       .chat-log { max-height: 12rem; }
       .chat-options { min-width: min(100%, 10rem); }
       .jump { display: flex; gap: 1.25rem; margin-block: .5rem .75rem; }
       .jump a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     }
     @media (max-width: 520px) {
+      .entry-heading { grid-template-columns: minmax(0, 1fr); }
+      .entry-dates { text-align: left; }
       .comparison, .import-receipt { grid-template-columns: minmax(0, 1fr); }
       .import-receipt .button-link { grid-area: auto; justify-self: start; }
     }
@@ -352,6 +368,57 @@
     {% endif %}
     {% if version == current %}<div class="jump"><a href="#message">Write a message</a>{% if not just_imported %}<a href="#document">Resume sections</a>{% endif %}</div>{% endif %}
     <div class="workspace{% if version != current %} history-view{% endif %}">
+    <section id="document" class="document" aria-labelledby="document-heading" tabindex="-1">
+      <header class="panel-heading">
+        <h2 id="document-heading">Resume sections</h2>
+        <p class="meta">{% if version == current %}Review extracted details or edit the source text in each section.{% else %}Read-only view of version {{ version }}.{% endif %}</p>
+      </header>
+      {% for section in sections %}
+        {% set view = section_views[loop.index0] %}
+        <details class="resume-section" data-section-kind="{{ view.kind }}"{% if sections|length == 1 or view.kind != 'text' %} open{% endif %}>
+          <summary>{{ section.title }} <span class="meta" data-closed-label>View</span><span class="meta" data-open-label>Collapse</span></summary>
+          <div class="section-content">
+            {% for entry in view.entries %}
+              <article class="resume-entry">
+                <div class="entry-heading">
+                  <div>
+                    {% if entry.title %}<h3 data-entry-title>{{ entry.title }}</h3>{% endif %}
+                    {% if entry.organization %}<p data-entry-organization>{{ entry.organization }}</p>{% endif %}
+                    {% if entry.header %}<h3 data-entry-header>{{ entry.header }}</h3>{% endif %}
+                  </div>
+                  {% if entry.dates %}<p class="entry-dates" data-entry-dates>{{ entry.dates }}</p>{% endif %}
+                </div>
+                {% if entry.lines %}
+                  <ul class="entry-details">
+                    {% for line in entry.lines %}<li data-entry-detail>{{ line|resume_bullet }}</li>{% endfor %}
+                  </ul>
+                {% endif %}
+              </article>
+            {% endfor %}
+            {% for group in view.groups %}
+              <div class="skill-group">
+                {% if group.label %}<h3 data-skill-group>{{ group.label }}</h3>{% endif %}
+                <ul class="skill-list">
+                  {% for item in group['items'] %}<li data-skill>{{ item }}</li>{% endfor %}
+                </ul>
+              </div>
+            {% endfor %}
+            {% if view.lines %}<p class="copy">{{ view.lines|join(' ' if view.kind == 'summary' else '\n') }}</p>{% endif %}
+            {% if version == current %}
+              <details class="section-editor">
+                <summary>Edit extracted text</summary>
+                <form method="post" action="/resumes/{{ resume_id }}/preview">
+                  <input type="hidden" name="base" value="{{ current }}">
+                  <input type="hidden" name="section" value="{{ loop.index0 }}">
+                  <textarea name="text" aria-label="{{ section.title }} text" rows="4" maxlength="30000" required>{{ section.text }}</textarea>
+                  <div class="actions"><button class="subtle" data-pending="Preparing preview…">Preview {{ section.title }} edit</button></div>
+                </form>
+              </details>
+            {% endif %}
+          </div>
+        </details>
+      {% endfor %}
+    </section>
     {% if version == current %}
       <section class="card chat-workspace" id="conversation" aria-labelledby="chat-heading">
         <header class="panel-heading chat-heading">
@@ -433,29 +500,6 @@
         </form>
       </section>
     {% endif %}
-    <section id="document" class="document" aria-labelledby="document-heading" tabindex="-1">
-    <header class="panel-heading">
-      <h2 id="document-heading">Resume sections</h2>
-      <p class="meta">{% if version == current %}Expand a section to edit it manually.{% else %}Read-only view of version {{ version }}.{% endif %}</p>
-    </header>
-    {% for section in sections %}
-      <details class="resume-section"{% if sections|length == 1 or 'experience' in section.title|lower %} open{% endif %}>
-        <summary>{{ section.title }} <span class="meta" data-closed-label>{% if version == current %}Edit{% else %}View{% endif %}</span><span class="meta" data-open-label>Collapse</span></summary>
-        <div class="section-content">
-        {% if version == current %}
-          <form method="post" action="/resumes/{{ resume_id }}/preview">
-            <input type="hidden" name="base" value="{{ current }}">
-            <input type="hidden" name="section" value="{{ loop.index0 }}">
-            <textarea name="text" aria-label="{{ section.title }} text" rows="4" maxlength="30000" required>{{ section.text }}</textarea>
-            <div class="actions"><button class="subtle" data-pending="Preparing preview…">Preview {{ section.title }} edit</button></div>
-          </form>
-        {% else %}
-          <p class="copy">{{ section.text }}</p>
-        {% endif %}
-        </div>
-      </details>
-    {% endfor %}
-    </section>
     </div>
   {% else %}
     <div class="landing">

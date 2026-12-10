@@ -4,6 +4,14 @@ Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small emb
 
 The Chrome matrix runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses. GitHub Actions publishes the automated test results for each commit.
 
+## Structured extraction
+
+A separate Chrome retest imported 12 labeled fictional resumes. It covered selectable and two-column PDFs, a three-page CV, Word resumes with paragraph and table layouts, a mixed digital and scanned PDF, two image-only PDFs including a sideways scan, and an undated resume. It checked section headings, job title and employer pairs, supplied dates, a representative duty per job, qualifications and institutions, skills, and layout at 1280 and 390 pixels. The same run verified manual Preview, Apply, reload, and history.
+
+The retest caught three layout issues during development. A fixed midpoint mixed a wide left column with sidebar content. A wrapped skills phrase split into two chips, and repeated page headings appeared as extra roles. The import reads the gutter from recognized sidebar headings, rejoins wraps from the same native text block, and skips exact repeated mastheads at explicit page starts. The bundled English OCR recognizer preserved spaces that the previous model dropped on the noisy scan.
+
+The app preserves ambiguous source lines for review and leaves missing dates empty. Scan quality and OCR language still affect what can be read. This is a local assignment verification with a labeled fixture set.
+
 ## PDF import hardening
 
 - A scanned Skills sidebar can sit inside the overall bounding box of a wide selectable Experience block. The merge now checks for same-text overlap against individual selectable lines, preserving the sidebar heading and its Skills evidence.

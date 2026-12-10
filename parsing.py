@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from io import BytesIO
+from itertools import pairwise
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -13,17 +14,12 @@ from docx.table import Table
 from lxml.etree import XMLSyntaxError
 import pymupdf
 
+from resume_structure import BULLET, CAMEL_BOUNDARY, section_kind
+
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
-BULLET = re.compile(r"^\s*(?:[•●▪◦‣*–—-]|\d{1,3}[.)])\s+")
 pdf_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="resume-pdf")
 pdf_slots = BoundedSemaphore(2)
-HEADINGS = {
-    "summary", "profile", "objective", "professional summary", "experience",
-    "work experience", "professional experience", "employment history",
-    "education", "skills", "technical skills", "projects", "certifications",
-    "awards", "publications", "languages", "volunteering",
-}
 
 
 class ResumeImportError(ValueError):
@@ -37,26 +33,33 @@ class ScanUnavailable(ResumeImportError):
 @lru_cache(maxsize=1)
 def ocr_model():
     from rapidocr_onnxruntime import RapidOCR
-    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+    weights = Path(__file__).with_name("models") / "en_PP-OCRv5_rec_mobile.onnx"
+    return RapidOCR(rec_model_path=str(weights), intra_op_num_threads=2, inter_op_num_threads=1)
 
 
 def column_order(blocks, width):
-    midpoint = width / 2
-    left = [block for block in blocks if block[2] <= midpoint + 8]
-    right = [block for block in blocks if block[0] >= midpoint - 8 and block not in left]
-    if left and right:
+    # Sidebar headings identify gutters that are offset from the page midpoint.
+    headings = [block for block in blocks if block[0] >= width * .36
+                and section_kind(block[4].strip())]
+    gutters = sorted({block[0] - 9 for block in headings}, reverse=True)
+    for gutter in [*gutters, width / 2]:
+        left = [block for block in blocks if block[2] <= gutter + 3]
+        right = [block for block in blocks if block[0] >= gutter and block not in left]
+        if not left or not right:
+            continue
         top = max(min(block[1] for block in left), min(block[1] for block in right))
         bottom = min(max(block[3] for block in left), max(block[3] for block in right))
         right_lines = "\n".join(block[4] for block in right).splitlines()
-        if bottom > top and sum(any(ch.isalpha() for ch in line) for line in right_lines) >= 2:
-            spans = [block for block in blocks if block not in left and block not in right]
-            pending = left + right
-            ordered = []
-            for span in spans:
-                ordered.extend(block for block in pending if block[1] < span[1])
-                pending = [block for block in pending if block[1] >= span[1]]
-                ordered.append(span)
-            return ordered + pending
+        if bottom <= top or sum(any(ch.isalpha() for ch in line) for line in right_lines) < 2:
+            continue
+        spans = [block for block in blocks if block not in left and block not in right]
+        pending = left + right
+        ordered = []
+        for span in spans:
+            ordered.extend(block for block in pending if block[1] < span[1])
+            pending = [block for block in pending if block[1] >= span[1]]
+            ordered.append(span)
+        return ordered + pending
     return blocks
 
 
@@ -86,7 +89,7 @@ def scanned_rows(page):
                 rows.append((min(xs), min(ys), max(xs), max(ys), text.strip()))
                 if max(xs) - min(xs) >= max(ys) - min(ys):
                     visible_text += len(text) * confidence
-            headings = sum(row[4].casefold().rstrip(":") in HEADINGS for row in rows)
+            headings = sum(section_kind(row[4]) is not None for row in rows)
             score = headings, visible_text
             if rows and (not best or score > best_score):
                 best_score = score
@@ -117,11 +120,22 @@ def is_ocr_duplicate(row, native_lines):
     return False
 
 
+def unwrap_pdf_lines(text, blocks):
+    for block in blocks:
+        for previous, current in pairwise(block[4].splitlines()):
+            current = current.strip()
+            previous = previous.rstrip()
+            if previous and current and current[0].islower() and not previous.endswith((".", "!", "?")):
+                text = text.replace(f"{previous}\n{current}", f"{previous} {current}", 1)
+    return text
+
+
 def extract_page(page):
     blocks = [block for block in page.get_text("blocks", sort=True) if block[6] == 0 and block[4].strip()]
     native = column_order(blocks, page.rect.width)
     text = (page.get_text(sort=True).strip() if native is blocks else
             "\n".join(block[4].strip() for block in native))
+    text = unwrap_pdf_lines(text, native)
     images = {image["bbox"] for image in page.get_image_info()}
     image_area = sum((pymupdf.Rect(box) * page.rotation_matrix & page.rect).get_area() for box in images)
     sparse = sum(char.isalnum() for char in text) < 60
@@ -150,6 +164,16 @@ def extract_page(page):
     return "\n".join(block[4].strip() for block in column_order(merged, page.rect.width)), "ocr_pages"
 
 
+def repeated_page_header(text, first_header):
+    rows = text.splitlines()
+    populated = [(index, line.strip()) for index, line in enumerate(rows) if line.strip()]
+    if len(populated) >= 3:
+        index, heading = populated[2]
+        if [line for _, line in populated[:2]] == first_header and section_kind(heading):
+            return "\n".join(rows[index:])
+    return text
+
+
 def pdf_text(data, details):
     try:
         with pymupdf.open(stream=data, filetype="pdf") as document:
@@ -160,6 +184,7 @@ def pdf_text(data, details):
             if not 1 <= len(document) <= 20:
                 raise ResumeImportError("Upload a PDF with 1 to 20 pages.")
             pages = []
+            first_header = []
             length = 0
             for number, page in enumerate(document, start=1):
                 text, notice = extract_page(page)
@@ -170,6 +195,11 @@ def pdf_text(data, details):
                     raise ResumeImportError(f"No readable text on page {number}. Upload a text-based PDF or a DOCX.")
                 if notice:
                     details[notice].append(number)
+                if not pages:
+                    first_header = [line.strip() for line in text.splitlines() if line.strip()][:2]
+                else:
+                    text = repeated_page_header(text, first_header)
+                text = re.sub(rf"\n[ \t]*{number} *[/] *{len(document)}[ \t]*$", "", text)
                 length += len(text) + bool(pages)
                 if length > MAX_TEXT:
                     raise ResumeImportError("The document must contain readable text under 30,000 characters.")
@@ -203,6 +233,8 @@ def word_lines(container):
                         yield from word_lines(cell)
         else:
             text = block.text.strip()
+            if not text and block._p.xpath(".//w:br[@w:type='page']"):
+                yield "\f"
             if not text:
                 continue
             properties = block._p.pPr
@@ -221,7 +253,9 @@ def docx_text(data):
                 raise ResumeImportError("This file is not a supported DOCX.")
             if sum(file.file_size for file in archive.infolist()) > 24 * 1024 * 1024:
                 raise ResumeImportError("This DOCX is too large when opened.")
-        return "\n".join(word_lines(Document(BytesIO(data))))
+        first, *later = "\n".join(word_lines(Document(BytesIO(data)))).split("\f")
+        header = [line.strip() for line in first.splitlines() if line.strip()][:2]
+        return "\n".join([first, *(repeated_page_header(page, header) for page in later)])
     except ResumeImportError:
         raise
     except (BadZipFile, PackageNotFoundError, XMLSyntaxError, KeyError, RuntimeError, ValueError) as error:
@@ -253,10 +287,10 @@ def parse_resume(filename, data, *, details=None):
     for raw in text.splitlines():
         line = raw.strip()
         indent = len(raw) - len(raw.lstrip())
-        if line.casefold().rstrip(":").strip() in HEADINGS:
+        if section_kind(line):
             if lines:
                 sections.append({"title": title, "text": "\n".join(lines)})
-            title = line.rstrip(":").strip()
+            title = CAMEL_BOUNDARY.sub(" ", line.rstrip(":")).strip()
             lines = []
             bullet_indent = None
         elif BULLET.match(line):
