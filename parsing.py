@@ -14,7 +14,8 @@ from docx.table import Table
 from lxml.etree import XMLSyntaxError
 import pymupdf
 
-from resume_structure import BULLET, CAMEL_BOUNDARY, DATE_LINE, EMPLOYER, ROLE, date_details, header_fields, section_kind
+from resume_structure import (BULLET, CAMEL_BOUNDARY, DATE_LINE, EMPLOYER, ROLE, contact_label, date_details,
+                              header_fields, section_kind)
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
@@ -170,6 +171,18 @@ def skill_rows(page, blocks):
     return [row for block in blocks for row in split.get(block[5], [block])]
 
 
+def resume_header_order(blocks, width):
+    if not blocks:
+        return blocks
+    first = blocks[0]
+    if first[0] >= width / 2 and any(contact_label(line.strip()) in {"Email", "Phone"} for line in first[4].splitlines()):
+        identity = [block for block in blocks[1:] if block[0] < width / 3 and block[1] < first[3]
+                    and contact_label(block[4].splitlines()[0].strip()) == "Details"]
+        if identity:
+            return [*identity, *(block for block in blocks if block not in identity)]
+    return column_order(blocks, width)
+
+
 def native_text(page, blocks):
     bands = page_bands(blocks, page.rect.width)
     if len(bands) == 1:
@@ -185,8 +198,9 @@ def native_text(page, blocks):
         if dated is not None:
             parts.extend(dated)
         elif kind == "experience" or kind is None:
+            ordered = resume_header_order(body, page.rect.width) if kind is None else column_order(body, page.rect.width)
             parts.extend(join_bullet_wraps(block[4].strip().splitlines())
-                         for block in column_order(body, page.rect.width))
+                         for block in ordered)
         elif kind == "projects":
             parts.append("\n\n".join(block[4].strip() for block in body))
         else:
@@ -279,11 +293,13 @@ def is_ocr_duplicate(row, native_lines):
 
 
 def unwrap_pdf_lines(text, blocks):
+    contact_fields = {"Email", "Phone", "LinkedIn", "GitHub", "Website"}
     for block in blocks:
         for previous, current in pairwise(block[4].splitlines()):
             current = current.strip()
             previous = previous.rstrip()
-            if previous and current and current[0].islower() and not previous.endswith((".", "!", "?")):
+            if (previous and current and current[0].islower() and not previous.endswith((".", "!", "?"))
+                    and contact_label(previous) not in contact_fields and contact_label(current) not in contact_fields):
                 text = text.replace(f"{previous}\n{current}", f"{previous} {current}", 1)
     return text
 

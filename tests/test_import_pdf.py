@@ -15,6 +15,22 @@ def image_of(text, width=500, height=280):
         return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
 
 
+def test_pdf_reads_identity_before_a_higher_right_hand_contact_block():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((42, 65), "Avery Example\nDigital Marketing Manager | 4+ YEARS OF CAMPAIGN EXPERIENCE", fontsize=12, fontname="hebo")
+        page.insert_text((420, 45), "+91 90000 00000\navery@example.com\nNew Delhi, India", fontsize=10)
+        page.insert_text((42, 125), "PROFESSIONAL SUMMARY", fontsize=12, fontname="hebo")
+        page.insert_text((42, 149), "Plans and measures digital campaigns.", fontsize=11)
+        details, _ = parse_resume("contact.pdf", pdf.tobytes())
+
+    assert details["text"].splitlines()[0] == "Avery Example"
+    view = structure_section(details)
+    assert view["identity"] == ["Avery Example", "Digital Marketing Manager | 4+ YEARS OF CAMPAIGN EXPERIENCE"]
+    assert ("Phone", "+91 90000 00000") in view["contacts"]
+    assert ("Email", "avery@example.com") in view["contacts"]
+
+
 def test_pdf_keeps_role_headers_out_of_the_preceding_bullet():
     with pymupdf.open() as pdf:
         page = pdf.new_page()

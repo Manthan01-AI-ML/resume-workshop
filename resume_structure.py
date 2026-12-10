@@ -299,8 +299,14 @@ def structure_section(section):
     display = {"kind": "text", "entries": [], "groups": [], "lines": lines}
     if section["title"] == "Resume details" and lines and len(lines[0].split()) <= 12 and any(
         "@" in line or "http" in line for line in lines[1:]):
-        contacts = [(contact_label(line), line) for line in lines[1:] if line.strip()]
-        display.update(kind="contact", identity=contact_fields(lines), contacts=contacts, lines=[])
+        identity = contact_fields(lines)
+        start = 1
+        if (len(identity) == 1 and len(lines) > 1 and len(lines[1].split()) <= 12
+                and contact_label(lines[1]) == "Details" and has_name_marker(ROLE, lines[1])):
+            identity.append(lines[1])
+            start = 2
+        contacts = [(contact_label(line), line) for line in lines[start:] if line.strip()]
+        display.update(kind="contact", identity=identity, contacts=contacts, lines=[])
     elif kind == "summary":
         display["kind"] = kind
     elif kind == "projects" and any(lines):

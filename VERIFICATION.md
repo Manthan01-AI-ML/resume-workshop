@@ -30,6 +30,7 @@ Run `python -m pytest -q` with the Firestore emulator running. The public [CI wo
 | Upload a PDF with a programming-language row inside Technical Skills | The row stays in Technical Skills. A separate spoken Languages section keeps its own heading. |
 | Upload a PDF with consecutive employers or a date and location on one line | Each role keeps its own employer, dates, location, and bullets. A separate Key Achievements heading keeps its own section. |
 | Import a skills table with a wrapped value | The wrapped items stay under their original skill category. |
+| Import a two-column resume header with contact details above the name in the right column | The name leads the structured view and exports. The contact details remain in the resume. |
 | Download a dense one-page PDF upload after an edit | A compact layout retains all saved text on one page when it fits. Content that needs more space continues on later pages. |
 
 Tests use controlled provider replies for cases such as timeouts and rejected drafts. The browser walkthrough separately exercises a local chat model, the Firestore emulator, live company guidance, and the exported documents. It uses fictional resumes.
