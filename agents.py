@@ -619,9 +619,13 @@ def match_reply(rows, highlight=False, selection=False):
     return reply
 
 
+RESEARCH_VERB = (r"(?:^|[,.;!?]\s*|\b(?:please|and|then|you|to|me|some)\s+)research\b"
+                 r"(?!\s+(?:assistant|associate|analyst|engineer|scientist|intern|role|position)\b)")
+
+
 def target_company(message):
-    match = re.search(r"\b(?:research|(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite) (?:my|the) (?:resume|cv) for|"
-                      r"apply(?:ing)? (?:to|at)|want to work at)\s+[\"“]?"
+    match = re.search(rf"(?:{RESEARCH_VERB}|\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite) (?:my|the) (?:resume|cv) for|"
+                     r"\bapply(?:ing)? (?:to|at)|\bwant to work at)\s+[\"“]?"
                       r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!(?:and|then|for|please|as|with)\b)[\w&'-]+){0,4})",
                       message, re.I)
     if not match or match[1].casefold() in {"the company", "company", "a company", "this company", "any company"}:
@@ -633,6 +637,8 @@ def company_reply(message):
     name = re.sub(r"^(?:it['’]s|the company is)\s+", "", message.strip(), flags=re.I).rstrip(".!").strip()
     if re.fullmatch(r"open\s*ai(?:\.com)?", name, re.I):
         return "OpenAI"
+    if re.fullmatch(r"(?:their|the|this|that) (?:hiring process|recruitment process|employer|team|company)", name, re.I):
+        return ""
     if (0 < len(name) <= 100 and re.fullmatch(r"[\w&.'’+-]+(?: [\w&.'’+-]+){0,5}", name)
             and not re.search(r"\b(?:resume|myself|summari[sz]e|match|research|rewrite|tailor|bullet|cancel|"
                               r"shorten|improve|forget|never mind|thanks|nope)\b", name, re.I)
@@ -778,11 +784,11 @@ def concise_line(text):
                (" a total of ", " "), (" due to the fact that ", " because "),
                (" matching system using ", " matching with "), (" scoring algorithm,", " scoring,"),
                (" while achieving ", ", achieving "), (" through automated ", " via automated "),
-               (" RAG system for ", " RAG for "), (" LangGraph orchestration,", " LangGraph,"),
-               (" FastAPI services,", " FastAPI,"))
+               (" RAG system for ", " RAG for "))
     text = re.sub(r"[ \t]+", " ", text)
     for original, shorter in phrases:
         text = text.replace(original, shorter)
+    text = re.sub(r"\b([A-Z][a-z][\w.+-]*[A-Z][\w.+-]*) (?:orchestration|services)(?=,)", r"\1", text)
     text = re.sub(r"\bNLP entity extraction \(([\w.+-]+)\)", r"\1 entity extraction", text)
     text = re.sub(r"(\bvia [\w.+-]+ (?:and|\+) [\w.+-]+) interface(?=[.,]|$)", r"\1", text)
     text = re.sub(r", reducing ([^,.;()]{1,58}?) by (?=\d+(?:\.\d+)?%)", r". Cut \1 ", text)
@@ -881,7 +887,10 @@ class ResumeCoach:
         selection = bool(SELECTION_QUESTION.search(message))
         wants_match = selection or bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
                                                  r"what should I highlight|shortlist|do I qualify)\b", message, re.I))
-        asks_research = not selection and bool(re.search(r"\b(research|company)\b", message, re.I))
+        asks_research = not selection and bool(re.search(
+            rf"{RESEARCH_VERB}|\b(?:company research|(?:company|employer) (?:culture|values|hiring)|"
+            r"about (?:the|their|this) company)\b", message, re.I,
+        ))
         company_edit = bool(re.search(r"\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite)\b", message, re.I))
         named_company = bool(target_company(message))
         wants_research = bool(company and (asks_research or named_company or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
@@ -930,9 +939,11 @@ class ResumeCoach:
         concise_request = bool(re.search(r"\b(?:concise|short|shorten|shorter|condense|trim|chhota)\b", follow_up))
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
-            r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
+            r"adapt|customi[sz]e|condense|trim|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
             r"replace|in place of|state that|make .{1,80} (?:more|shorter|clearer|simpler|positive))\b", message, re.I))
-        if re.search(r"\b(?:(?:don['’]t|do not|without) (?:edit\w*|chang\w*|rewrit\w*|apply\w*)|research only)\b", message, re.I):
+        if re.search(r"\b(?:(?:don['’]t|do not) (?:edit|change|rewrite|apply)|research only)\b|"
+                     r"\bwithout (?:editing|changing|rewriting|applying)\b(?: (?:my|the|this) (?:resume|cv|draft)\b|(?=[.!?]|$))",
+                     message, re.I):
             wants_edit = False
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
@@ -945,7 +956,7 @@ class ResumeCoach:
         if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
             result.answer = "Okay. Ask me when you want to start another change."
         elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)"
-                          r"(?: (?:it|that|(?:the|this|that) (?:edit|change|draft|preview)))?", follow_up):
+                          r"(?: (?:it|that|(?:the|this|that) (?:edit|change|draft|preview|proposal)))?", follow_up):
             result.review = previous is not None
             result.answer = ("Open the preview and choose Apply edit to save this change." if previous else
                              "Choose a draft from the conversation or ask for a fresh edit.")
@@ -954,7 +965,7 @@ class ResumeCoach:
             result.answer = previous["reason"]
         elif course_question:
             result.answer = "List the course under Training. If you built something during the course, describe what you did under Projects."
-        elif wants_edit and unsupported_claim:
+        elif unsupported_claim:
             result.answer = "Use evidence from work or practice you actually did. Tell me what you did and I can help phrase it."
         elif asks_research and not company:
             result.answer = "Which company should I research?"
@@ -982,7 +993,8 @@ class ResumeCoach:
                     result.answer = chat_help(jd, previous)
                     result.needs_intent = bool(re.search(r"\w", follow_up)) and not re.fullmatch(
                         r"(?:hi|hello|hey)(?: there)?|namaste|thanks|thank you|ok(?:ay)?|yes|no|hmm|haan|"
-                        r"(?:kuch bhi )?samajh nahi aaya|i(?: am|'m) confused", follow_up,
+                        r"(?:kuch bhi )?samajh nahi aaya|i(?: am|'m) confused|(?:no,? )?i haven['’]t (?:chosen|picked) one(?: yet)?",
+                        follow_up,
                     )
         elif concise_experience and not new_fact and (experience := choose_section("experience", current)) is not None and section in (None, experience):
             agents.append("Section Enhancement")

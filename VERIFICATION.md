@@ -4,7 +4,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 
 | Check | Result |
 | --- | --- |
-| Automated tests | 276 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
+| Automated tests | 282 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
 | Resume extraction | 347 Chrome checks passed across 12 labeled PDF and DOCX uploads and the manual edit flow. Fixtures included two-column, mixed, scanned, and rotated PDFs. |
 | Import recovery | 18 of 18 browser cases passed, including locked, blank, corrupt, and oversized files. |
 | Real resume | Desktop and mobile showed three jobs, two qualifications, five skill groups, and three projects in the correct sections. |
@@ -26,6 +26,8 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 ## Live chat simulations
 
 50 Chrome cases passed across a private résumé tied to its actual job posting and synthetic engineering, marketing, and sales profiles. The checks looked at the assistant's reply separately from the user's input. They covered evidence-based selection answers, concise previews, short follow-ups, clarification, rejection of unsupported claims, course suggestions, company research, and Apply with reload. Across the changed lines, the private résumé went from 75 to 65 words, marketing from 45 to 29, and sales from 35 to 22. Synthetic workspaces were used for Apply checks.
+
+The additional 150-prompt suite tests 60 JD and course combinations across 15 roles, 40 edit and validation scenarios, and 50 conversations covering answers, clarifications, previews, saves, and target changes. Prompts are distinct from the first 50. Cases check the assistant's reply, matching evidence, recommendation links, and whether a preview was created or saved as expected.
 
 Match scores measure evidence against a specific JD. OCR quality varies with the source. The results cover the tested inputs and local workflows. Production traffic and multilingual OCR accuracy were outside this run.
 

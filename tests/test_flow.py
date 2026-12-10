@@ -806,7 +806,11 @@ def test_concise_request_does_not_offer_a_cosmetic_bullet_as_a_rewrite():
 @pytest.mark.parametrize(("message", "expected"), [
     ("Shorten the first Experience bullet", "already compact"),
     ("Add Kubernetes to Experience even though I haven't used it", "evidence from work or practice"),
+    ("Claim Redis production depth in Experience although I never used Redis", "evidence from work or practice"),
+    ("Say that I built the Figma library in Experience even though I didn't build it", "evidence from work or practice"),
     ("Can I count the Google Ads course as work experience?", "List the course under Training"),
+    ("Tighten Experience bullet #99999999 without changing its meaning.", "could not find that bullet"),
+    ("Save that proposal", "Choose a draft from the conversation"),
 ])
 def test_chat_answers_short_bullets_and_evidence_questions_directly(message, expected):
     from agents import ResumeCoach
@@ -819,6 +823,34 @@ def test_chat_answers_short_bullets_and_evidence_questions_directly(message, exp
         message, "", "FastAPI\nKubernetes", None, sections, sections, {}, None, [],
     )
     assert expected in result.answer and not result.draft and metrics["model_calls"] == 0
+
+
+def test_research_role_name_does_not_trigger_an_employer_lookup():
+    from agents import ResumeCoach, target_company
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A job title is not a research request.")
+
+    message = 'In my first Experience bullet for the Research Assistant role, replace "recorded" with "logged".'
+    assert target_company(message) == ""
+    sections = [{"title": "Experience", "text": "- Recorded 46 interview transcripts."}]
+    result, _ = ResumeCoach(model=unexpected, search=unexpected).respond(
+        message, "", "", None, sections, sections, {}, None, [],
+    )
+    assert result.draft.after == "- Logged 46 interview transcripts."
+
+
+def test_generic_hiring_process_needs_a_company_name():
+    from agents import ResumeCoach, target_company
+
+    message = "Can you research their hiring process?"
+    assert target_company(message) == ""
+    sections = [{"title": "Experience", "text": "- Supported a FastAPI rollout."}]
+    coach = ResumeCoach()
+    result, _ = coach.respond(message, "", "FastAPI", None, sections, sections, {}, None, [])
+    assert result.clarification == "company" and "Which company" in result.answer
+    result, _ = coach.respond("No, I haven't chosen one yet.", "", "FastAPI", None, sections, sections, {}, None, [])
+    assert not result.needs_intent and "check your match or work on one section" in result.answer
 
 
 @pytest.mark.parametrize("message", ["Why they will select me", "Why would they hire me?"])
