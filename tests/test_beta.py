@@ -7,7 +7,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from app import SESSION_COOKIE, create_app, section_diff
 from agents import Draft, verify_draft
 from parsing import ResumeImportError, parse_resume
-from test_flow import browser, preview, resume_file, upload
+from test_flow import preview, resume_file, upload
 
 
 @pytest.mark.parametrize("operation", ["view", "history", "compare", "preview", "chat", "proposal", "apply"])
@@ -372,3 +372,44 @@ def test_explicit_synonymous_verb_replacement_preserves_other_claims_without_mod
     )
     assert metrics["model_calls"] == 0
     assert turn.draft.after == "• Developed 12 models in Python.\n• Wrote deployment guides."
+
+
+@pytest.mark.parametrize("source,proposal", [
+    ("Read the dbt output; data engineers authored the models.", "Authored the dbt models."),
+    ("Prepared totals; the accountant filed the returns.", "Filed the returns after preparing totals."),
+    ("Published SCORM packages. Completed an xAPI course without using xAPI on a project.",
+     "Published xAPI packages."),
+    ("Documented WCAG 2.1 failures. WCAG 2.2 was on the roadmap.", "Documented WCAG 2.2 failures."),
+    ("Reported a 9% decline in energy usage across 18 buildings.",
+     "Reduced energy usage by 9% across 18 buildings."),
+    ("Processed tickets for up to 180 attendees.", "Processed tickets for at least 180 attendees."),
+    ("Reduced turnaround from 40 minutes to 30 minutes.", "Reduced turnaround by 30 minutes."),
+])
+def test_unverified_claim_cannot_reach_ai_preview(source, proposal):
+    from agents import ResumeCoach
+
+    sections = [{"title": "Experience", "text": f"• {source}"}]
+    coach = ResumeCoach(model=lambda schema, *args, **kwargs: schema(after=proposal, reason="Model output."))
+    turn, metrics = coach.respond("Rewrite the first Experience bullet.", "", "", None,
+                                  sections, sections, {}, None, [])
+    assert metrics["model_calls"] == 1
+    assert turn.draft is None
+
+
+@pytest.mark.parametrize("source,requirement,status", [
+    ("Used SAP. No experience with Oracle SCM or demand sensing.", "Demand sensing", "Evidence missing"),
+    ("Documented WCAG 2.1. WCAG 2.2 was on the roadmap.", "WCAG 2.2", "Evidence missing"),
+    ("Published SCORM. Completed an xAPI webinar without using xAPI on a project.", "Hands-on experience with xAPI", "Evidence missing"),
+    ("Built forecasts for 240 SKUs.", "Experience forecasting at least 500 SKUs", "Partial"),
+    ("Tested accessibility with axe DevTools.", "Deque axe", "Supported"),
+    ("M.Ed. Instructional Design", "Instructional design degree", "Supported"),
+    ("Flagged suspected duplicates in Koha. The systems librarian merged those records.",
+     "Independently merging records in Koha", "Evidence missing"),
+    ("Printed spine labels without assigning their Dewey numbers.", "Preparing spine labels", "Supported"),
+    ("Used Axiell Collections in a workshop.", "Production use of Axiell Collections", "Partial"),
+])
+def test_matching_respects_qualification_context(source, requirement, status):
+    from agents import match_jd
+
+    rows, _ = match_jd(requirement, [{"text": source}], [], lambda texts: [[1.0] for _ in texts])
+    assert rows[0]["status"] == status

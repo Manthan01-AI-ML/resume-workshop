@@ -154,8 +154,8 @@ def parse_resume(filename, data):
         elif BULLET.match(line):
             lines.append(line)
             bullet_indent = indent
-        elif extension == ".pdf" and line and bullet_indent is not None and indent > bullet_indent:
-            # The PDF sorter indents wrapped lines more deeply than the bullet marker.
+        elif (extension == ".pdf" and line and bullet_indent is not None
+              and (indent > bullet_indent or (line[0].islower() and not lines[-1].endswith((".", "!", "?"))))):
             lines[-1] += " " + line
         elif line:
             lines.append(line)

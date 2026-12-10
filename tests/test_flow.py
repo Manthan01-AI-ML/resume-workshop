@@ -1,5 +1,4 @@
 from io import BytesIO
-import os
 import re
 from uuid import uuid4
 
@@ -24,13 +23,6 @@ def resume_file(extension):
     stream = BytesIO()
     document.save(stream)
     return stream.getvalue()
-
-
-@pytest.fixture
-def browser():
-    if not os.getenv("FIRESTORE_EMULATOR_HOST"):
-        pytest.fail("Set FIRESTORE_EMULATOR_HOST to the local emulator before running these tests.")
-    return TestClient(create_app(Client(project="demo-careerflow-test")), follow_redirects=False)
 
 
 def upload(browser, extension="pdf"):

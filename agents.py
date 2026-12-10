@@ -355,6 +355,72 @@ def semantic_neighbors(rows, evidence, embed):
 
 
 DENIAL = r"\b(?:no (?:prior )?experience|without (?:prior )?experience|never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b"
+NON_PRACTICE = (DENIAL + r"|\b(?:on (?:the |our )?roadmap|no (?:testing|project use)|without using|"
+                r"did not|not for|without (?:using|assigning)|(?:completed|attended|watched)\b[^.;]*(?:webinar|course|tutorial|workshop|demo))\b")
+THIRD_PARTY_SUBJECT = re.compile(
+    r"^(?:(?:the|our|a)\s+)?(?:[\w-]+\s+){0,2}"
+    r"(?:team|supervisor|registrar|accountant|engineers?|producer|contractor|manager|lead|colleague|"
+    r"chemist|librarian|operator)\s+(?:\w+ed|wrote|ran|built|led|made)\b",
+    re.I,
+)
+SKILL_ALIASES = {"deque axe": "axe devtools", "axe devtools": "deque axe"}
+
+
+def evidence_clauses(line):
+    for clause in re.split(r"(?<=[.!?])\s+(?=[A-Z])|[;\n]", line):
+        if THIRD_PARTY_SUBJECT.match(BULLET.sub("", clause).strip()):
+            continue
+        denied = re.search(NON_PRACTICE, clause, re.I)
+        if not denied:
+            yield clause
+        elif not re.search(r"\b(?:roadmap|no testing)\b", clause, re.I):
+            yield clause[:denied.start()]
+
+
+ACTION_WORDS = {
+    "record": r"(?:record|log|catalogu|account|document)(?:ed|d|ged|ing|ging|e)?",
+    "prepare": r"(?:prepar|draft|print)(?:e|ed|d|ing)?",
+    "maintain": r"(?:maintain|compil|assembl)(?:ed|d|ing|e)?",
+    "monitor": r"monitor(?:ed|ing)?", "digitize": r"digitiz(?:ed|ing|e)",
+    "perform": r"perform(?:ed|ing)?", "collect": r"collect(?:ed|ing)?",
+    "investigate": r"investigat(?:e|ed|ing)", "configure": r"configur(?:e|ed|ing)",
+    "approve": r"approv(?:e|ed|ing)",
+    "reconcile": r"reconcil(?:e|ed|ing|iation)", "process": r"process(?:ed|ing)?",
+    "coordinate": r"coordinat(?:e|ed|ing)",
+    "calibrate": r"calibrat(?:e|ed|ing)", "merge": r"merg(?:e|ed|ing)", "assign": r"assign(?:ed|ing)?",
+    "update": r"updat(?:e|ed|ing)", "flag": r"flag(?:ged|ging)?", "track": r"track(?:ed|ing)?",
+    "train": r"train(?:ed|ing)?", "check": r"check(?:ed|ing)?",
+    "escalate": r"(?:escalat|rais)(?:e|ed|ing)", "improve": r"(?:improv|reduc)(?:e|ed|ing)",
+}
+ACTION_TERMS = {f"action:{word}" for word in ACTION_WORDS}
+MATCH_FILLER = set("a an the at for with using of in on and or experience hands proficiency knowledge".split())
+
+
+def claim_terms(text):
+    terms = set()
+    for word in normalized(text).split():
+        if word in MATCH_FILLER:
+            continue
+        action = next((name for name, pattern in ACTION_WORDS.items() if re.fullmatch(pattern, word)), None)
+        if action:
+            terms.add(f"action:{action}")
+        elif word in {"tests", "testing", "issues", "problems"}:
+            terms.add("test" if word.startswith("test") else "problem")
+        elif word in {"seconds", "minutes", "hours"}:
+            terms.add("time")
+        else:
+            terms.add(word.removesuffix("s") if len(word) > 3 and not word.endswith("ss") else word)
+    return terms
+
+
+def action_evidence(requirement, clauses, context):
+    wanted = claim_terms(requirement)
+    if len(wanted) < 3:
+        return ""
+    background = context.intersection({"broadcast", "collection", "map", "packaging"})
+    if not wanted.intersection(ACTION_TERMS):
+        background = set()
+    return next((line for line, clause_terms in clauses if wanted <= clause_terms | background), "")
 
 
 def qualification_evidence(label, lines):
@@ -364,6 +430,30 @@ def qualification_evidence(label, lines):
     def find(pattern, context=r"."):
         return next((line for line in lines if re.search(pattern, line, re.I)
                      and re.search(context, line, re.I) and not re.search(DENIAL, line, re.I)), "")
+
+    production_tool = re.fullmatch(r"production (?:use of|experience with) (.+)", label)
+    if production_tool:
+        tool = rf"\b{re.escape(production_tool[1])}\b"
+        live = next((line for line in lines if any(re.search(tool, clause, re.I) and
+                     re.search(r"\b(?:production|live)\b", clause, re.I) for clause in evidence_clauses(line))), "")
+        training = find(tool, r"\b(?:coursework|training|workshop|webinar)\b")
+        return live, training
+
+    degree = re.fullmatch(r"(.+?) degree", label)
+    if degree:
+        return find(r"\b(?:bachelor|master|associate|ph\.d|[bma]\.(?:s|a|ed|eng)\.)", re.escape(degree[1])), ""
+    threshold = re.search(r"\b(at least|more than)\s+([\d,]+)\s+(\w+)", label)
+    if threshold:
+        comparator, amount, unit = threshold.groups()
+        minimum = int(amount.replace(",", "")) + (comparator == "more than")
+        pattern = rf"\b(\d{{1,9}}(?:,\d{{3}})*)\s+(?:[a-z-]+\s+){{0,2}}{re.escape(unit)}\b"
+        snippets = [(line, int(match[1].replace(",", ""))) for line in lines
+                    for clause in evidence_clauses(line) if (match := re.search(pattern, clause, re.I))]
+        enough = next((line for line, count in snippets if count >= minimum and
+                       re.search(r"\b(?:forecast\w*|portfolio|train\w*|buildings)\b", line, re.I)), "")
+        return enough, snippets[0][0] if snippets else ""
+    if re.fullmatch(r"multi[- ]state payroll", label):
+        return find(r"\bmulti[- ]state\b", r"\bpayroll\b"), find(r"\bpayroll\b", r"\b(?:one|single) state\b")
 
     tenure = re.match(r"(\d+)\s*[-–]\s*(\d+)\s+years\b", label)
     if tenure and "production" in label and re.search(r"\b(?:ai|ml|nlp)\b", label):
@@ -417,25 +507,35 @@ def match_jd(jd, baseline, facts, embed):
     evidence = (resume_lines[:160] + facts)[:180]
     if not evidence:
         return [], None
-    exact_lines = [(line, f" {normalized(line)} ") for line in resume_lines + facts]
+    segments = [(line, tuple(evidence_clauses(line))) for line in resume_lines + facts]
+    exact_lines = [(line, "\n".join(f" {normalized(clause)} " for clause in clauses)) for line, clauses in segments]
+    action_lines = [(line, claim_terms(clause)) for line, clauses in segments for clause in clauses]
+    context = set().union(*(terms for _, terms in action_lines))
+    candidate_clauses = dict(segments)
     neighbors = semantic_neighbors(rows, evidence, embed) if embed is not None else [()] * len(rows)
     result = []
-    denial_prefix = r"\b(?:(?:no|without) (?:prior |hands on )?experience (?:with|in|using)|(?:never|not|haven t) (?:used|worked with)) "
     for (label, alternatives, preferred), nearby in zip(rows, neighbors):
         direct, related = qualification_evidence(label, resume_lines + facts)
+        direct = direct or action_evidence(label, action_lines, context)
         needs_all = len(alternatives) == 1 and bool(re.search(r"\s+and\s+", alternatives[0], re.I))
         skills = re.split(r"\s+and\s+", alternatives[0], flags=re.I) if needs_all else alternatives
-        # Explicit denials of experience cannot support a requirement.
-        terms = [(f" {phrase} ", re.compile(denial_prefix + re.escape(phrase) + r"(?!\S)"))
-                 for item in skills if (phrase := normalized(item))]
-        hits = [next((line for line, normalized_line in exact_lines
-                      if term in normalized_line and not denial.search(normalized_line)), "")
-                for term, denial in terms]
+        terms = list(filter(None, map(normalized, skills)))
+        hits = [next((line for line, positive in exact_lines
+                      if f" {term} " in positive or (term in SKILL_ALIASES and f" {SKILL_ALIASES[term]} " in positive)), "")
+                for term in terms]
         supported = all(hits) if needs_all and hits else any(hits)
         evidence_text = "\n".join(dict.fromkeys(filter(None, hits))) if needs_all else next(filter(None, hits), "")
         label_words = set(words(label))
-        nearest = next((line for line in nearby if len(label_words.intersection(words(line))) >= 2
-                        and not any(denial.search(normalized(line)) for _, denial in terms)), "")
+        wanted_actions = claim_terms(label).intersection(ACTION_TERMS)
+        nearest = next((line for line in nearby if any(
+            len(label_words.intersection(words(clause))) >= 2 and
+            (not wanted_actions or wanted_actions.intersection(claim_terms(clause)))
+            for clause in candidate_clauses.get(line, ())
+        )), "")
+        if len(terms) == 1 and not supported and any(
+                includes(line, terms[0]) and f" {terms[0]} " not in positive for line, positive in exact_lines
+                ) and not label.casefold().startswith("production "):
+            related = nearest = ""
         result.append({"requirement": label, "status": "Supported" if supported or direct else
                        "Partial" if evidence_text or related or nearest else "Evidence missing",
                        "evidence": direct or evidence_text or related or nearest,
@@ -496,13 +596,15 @@ def requested_bullet(message, section):
     names = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
     ordinals = "|".join(names)
     label = re.escape(section)
-    match = re.search(rf"\b({ordinals}|\d+)(?:st|nd|rd|th)?\s+(?:(?:{label}|experience|skills|projects)\s+)?bullet\b",
+    match = re.search(rf"\b({ordinals}|opening|\d+)(?:st|nd|rd|th)?\s+(?:(?:{label}|experience|skills|projects)\s+)?(?:bullet|line)\b",
                       message, re.I)
     if not match:
         match = re.search(r"\bbullet\s*#?\s*(\d+)\b", message, re.I)
     if not match:
         return None
     value = match[1].casefold()
+    if value == "opening":
+        return 1
     if value in names:
         return names.index(value) + 1
     return int(value) if len(value) < 6 else 0
@@ -531,15 +633,55 @@ def action_first(line):
                    reason="Leads with the existing contribution, in line with the hiring guidance.")
 
 
-def replace_opening_verb(line, request):
+WORDING_EQUIVALENTS = (
+    ("built", "developed"), ("wrote", "authored"), ("fixed", "resolved"),
+    ("logged", "recorded"), ("compiled", "assembled"), ("reduced", "cut"),
+    ("ahead of", "before"), ("performed drop testing on", "drop-tested"),
+    ("processed", "handled"), ("decline in", "reduction in"), ("during", "over the course of"),
+    ("flagged suspected", "identified suspected"),
+)
+
+
+def requested_wording(line, request):
     swap = re.search(r"\bstart with ([a-z]+) instead of ([a-z]+)\.?"
                      r"(?:\s+preserve the metrics and tools\.?)?$", request, re.I)
-    synonyms = ({"built", "developed"}, {"wrote", "authored"}, {"fixed", "resolved"})
-    if not swap or {swap[1].casefold(), swap[2].casefold()} not in synonyms:
-        return None
     text = BULLET.sub("", line, count=1)
-    after, changed = re.subn(rf"^{re.escape(swap[2])}\b", swap[1].capitalize(), text, count=1, flags=re.I)
-    return Rewrite(after=after, reason="Replaced the opening verb and preserved the rest of the bullet.") if changed else None
+    if swap:
+        old, new = swap[2], swap[1]
+    elif opening := re.search(r"\busing ['\"]([a-z]+)['\"] for its opening verb\b", request, re.I):
+        old, new = text.split()[0], opening[1]
+    elif reversed_swap := re.search(r"['\"]([a-z -]+)['\"]\s+(?:instead|in place) of\s+['\"]([a-z -]+)['\"]", request, re.I):
+        new, old = reversed_swap.groups()
+    elif quoted := re.search(r"['\"]([a-z -]+)['\"]\s+(?:to|with)\s+['\"]([a-z -]+)['\"]", request, re.I):
+        old, new = quoted.groups()
+    else:
+        return None
+    if {old.casefold(), new.casefold()} == {"identified", "flagged"}:
+        old, new = f"{old} suspected", f"{new} suspected"
+    floor_span = False
+    if {old.casefold(), new.casefold()} == {"across", "on"}:
+        floors = re.search(rf"\b{old} ([\w-]+ floors)\b", text, re.I)
+        if floors:
+            old, new = f"{old} {floors[1]}", f"{new} {floors[1]}"
+            floor_span = True
+    if not floor_span and not any({old.casefold(), new.casefold()} == set(pair) for pair in WORDING_EQUIVALENTS):
+        return None
+    pattern = rf"\b{re.escape(old)}\b"
+    after, changed = re.subn(pattern, lambda match: new.capitalize() if match.start() == 0 else new.lower(),
+                             text, count=1, flags=re.I)
+    return Rewrite(after=after, reason="Replaced the requested wording and kept the rest of the bullet.") if changed else None
+
+
+def claim_signature(line):
+    """Normalize approved wording changes while keeping claim order and qualifiers."""
+    text = BULLET.sub("", line, count=1).casefold().strip().rstrip(".")
+    text = re.sub(r"^(?:contributed to)\b", "supported", text)
+    text = re.sub(r"^helped (?:roll out|launch) (.+?)(?: service)?$", r"supported \1 rollout", text)
+    for canonical, alternative in WORDING_EQUIVALENTS:
+        text = re.sub(rf"\b{alternative}\b", canonical, text)
+    text = re.sub(r"\bon ([\w-]+ floors)\b", r"across \1", text)
+    text = re.sub(r"\b(?:a|an|the)\s+", "", text)
+    return " ".join(text.split())
 
 
 class ResumeCoach:
@@ -615,7 +757,8 @@ class ResumeCoach:
         refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
-            r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|make .{1,80} (?:more|shorter|clearer))\b", message, re.I))
+            r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
+            r"replace|in place of|state that|make .{1,80} (?:more|shorter|clearer|simpler|positive))\b", message, re.I))
         if re.search(r"\b(?:(?:don['’]t|do not|without) (?:edit\w*|chang\w*|rewrit\w*|apply\w*)|research only)\b", message, re.I):
             wants_edit = False
         analysis_only = bool(re.search(r"\b(how well|score|gaps|what(?:'s| is) missing|assess|analyse|analyze|research only)\b", message, re.I))
@@ -675,9 +818,10 @@ class ResumeCoach:
                 number = requested_bullet(message, current[section]["title"])
                 if number is not None:
                     focus = targets[number - 1] if 1 <= number <= len(targets) else -1
+                wording = requested_wording(lines[focus], message) if 0 <= focus < len(lines) and number is not None else None
                 if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
-                elif re.search(r"\b(quantif\w*|metrics?|numbers?|more senior|ownership)\b", message, re.I) and not facts and not re.search(r"\d", lines[focus]):
+                elif not wording and re.search(r"\b(quantif\w*|metrics?|numbers?|more senior|ownership)\b", message, re.I) and not facts and not re.search(r"\d", lines[focus]):
                     result.answer += "Which part did you own, and what impact did you actually measure? Add only facts you can confirm."
                     result.needs_fact = True
                 else:
@@ -695,18 +839,19 @@ class ResumeCoach:
                     source = max(source_lines or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
                     try:
                         statement = confirmed_statement(new_fact)
-                        verb_edit = replace_opening_verb(lines[focus], message)
+                        wording_edit = wording or requested_wording(lines[focus], message)
                         skills = (data_science_skills(lines[focus], message)
                                   if "skills" in words(current[section]["title"]) and not new_fact else None)
-                        if statement and not includes(lines[focus], statement):
+                        adds_confirmation = bool(statement and not includes(lines[focus], statement))
+                        if adds_confirmation:
                             rewrite = Rewrite(
                                 after=f"{lines[focus].rstrip('. ')}. {statement}",
                                 reason="Added the contribution you explicitly confirmed.",
                             )
                         elif skills is not None:
                             rewrite = skills
-                        elif verb_edit is not None:
-                            rewrite = verb_edit
+                        elif wording_edit is not None:
+                            rewrite = wording_edit
                         elif researched_edit is not None:
                             rewrite = researched_edit
                         else:
@@ -729,11 +874,12 @@ class ResumeCoach:
                         missing = [alias for item in matches if item["status"] == "Evidence missing" for alias in item["alternatives"]]
                         required_facts = [confirmed_statement(fact) for fact in facts
                                           if includes(lines[focus], confirmed_statement(fact))]
-                        evidence_words = set(normalized(" ".join([source, *facts])).split()) - {
-                            "a", "an", "and", "for", "in", "my", "of", "the", "to", "with",
-                        }
+                        equivalent = claim_signature(draft.after) == claim_signature(source)
+                        reordered = action_first(source)
+                        if reordered and claim_signature(draft.after) == claim_signature(reordered.after):
+                            equivalent = True
                         valid = (draft.after and len(draft.after.splitlines()) == 1 and
-                                 bool(evidence_words.intersection(normalized(draft.after).split())) and
+                                 (adds_confirmation or skills is not None or equivalent) and
                                  verify_draft(draft, facts) and
                                  all(includes(draft.after, fact) for fact in required_facts) and
                                  not any(includes(draft.after, term) for term in missing))

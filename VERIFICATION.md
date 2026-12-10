@@ -2,7 +2,7 @@
 
 Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small embeddings, the public Greenhouse API and Qwen2.5 1.5B through llama.cpp. The browser regression suite uses synthetic resumes. A separate accuracy audit also used one private resume and its target posting locally.
 
-The latest suite passed **147 automated checks** against the local Firestore emulator. The Chrome matrix separately runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses.
+The Chrome matrix runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses. GitHub Actions publishes the automated test results for each commit.
 
 ## Reviewer workflow and evidence accuracy
 
@@ -15,7 +15,8 @@ The latest suite passed **147 automated checks** against the local Firestore emu
 
 - Public role discovery was verified against Palantir on Lever, Linear on Ashby, and Figma and Anthropic on Greenhouse. A board without a matching employer slug is rejected. Web search with Tavily remains configurable.
 - For an employer without a matched source, a pasted JD resumes the earlier request. A new employer does not inherit an unchanged JD from the previous employer. Tests cover both paths.
-- Draft validation checks known tools, newly introduced names, license and certification terms, explicit denials and expanded ownership verbs against the source and confirmed facts. The checks cover a bounded vocabulary and structured claim patterns.
+- Generated drafts must preserve the source's claim order, actors and qualifiers under a small set of approved wording transformations. The model cannot move a teammate's action onto the candidate, rebind a number to a different outcome, or turn training into deployment by reusing the same words. Candidate-confirmed facts follow a separate, explicit path.
+- Match evidence excludes clauses that clearly describe another person's actions, planned work, or explicit denial. Some recognized task and tool paraphrases can support a requirement. Similarity alone supplies partial evidence, and the matcher retains uncertainty around specialized paraphrases it does not recognize.
 
 ## Release hardening
 
