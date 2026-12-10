@@ -1,8 +1,11 @@
+from difflib import SequenceMatcher
 from uuid import uuid4
 
 from fastapi import HTTPException
 from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition
 from google.cloud import firestore
+
+from parsing import MAX_TEXT
 
 
 def read(reference, transaction=None):
@@ -49,7 +52,17 @@ def save_turn(transaction, resume, initial, changes, turn, proposal):
     transaction.create(resume.collection("turns").document(), turn)
 
 
-def apply_proposal(db, resume, proposal_ref):
+def selectable_changes(before, after):
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    if len(old) != len(new) or len(old) > 500:
+        return []
+    edits = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    if any(operation not in {"equal", "replace"} or b - a != d - c for operation, a, b, c, d in edits):
+        return []
+    return [(i, original, revised) for i, (original, revised) in enumerate(zip(old, new)) if original != revised]
+
+
+def apply_proposal(db, resume, proposal_ref, selected=None):
     for _ in range(3):
         snapshot = resume.get()
         state = snapshot.to_dict()
@@ -62,13 +75,25 @@ def apply_proposal(db, resume, proposal_ref):
         if current != proposal["base"] or state.get("job_revision", 0) != proposal.get("job_revision", 0):
             raise HTTPException(409, "The resume or target job changed. Create a fresh preview.")
 
+        after = proposal["after"]
+        if selected is not None:
+            choices = {index: revised for index, _, revised in selectable_changes(proposal["before"], after)}
+            if not selected or selected - choices.keys():
+                raise HTTPException(422, "Choose at least one of the changes shown in the preview.")
+            after = "".join(choices[i] if i in selected else line
+                            for i, line in enumerate(proposal["before"].splitlines(keepends=True)))
         sections = read(resume_version(resume, current))["sections"]
-        sections[proposal["section"]]["text"] = proposal["after"]
+        sections[proposal["section"]]["text"] = after
+        if sum(len(item["text"]) for item in sections) > MAX_TEXT:
+            raise HTTPException(422, "The selected changes would put the resume over 30,000 characters.")
         next_version = current + 1
         batch = db.batch()
         batch.create(resume_version(resume, next_version), {"sections": sections})
         batch.update(resume, {"active": next_version}, option=db.write_option(last_update_time=snapshot.update_time))
-        batch.update(proposal_ref, {"applied": next_version})
+        saved = {"applied": next_version}
+        if after != proposal["after"]:
+            saved["applied_after"] = after
+        batch.update(proposal_ref, saved)
         try:
             batch.commit()
             return

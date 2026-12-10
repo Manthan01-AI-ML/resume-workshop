@@ -98,6 +98,44 @@ def test_stale_proposal_cannot_overwrite_a_newer_version(browser):
     assert "Reviewed a FastAPI rollout." not in browser.get(path).text
 
 
+def test_apply_selected_changes_and_download_saved_versions(browser):
+    path = browser.post("/resumes/sample").headers["location"]
+    before = "Supported a FastAPI rollout by reviewing logs."
+    kept = "Developed Python scripts to automate deployment checks."
+    chosen = "Reviewed logs to support a FastAPI rollout."
+    skipped = "Automated deployment checks using Python."
+    proposal = preview(browser, path, f"Birch Systems | Backend Engineer\n- {chosen}\n- {skipped}")
+    page = browser.get(proposal).text
+    assert page.count('name="selected_changes"') == 2
+    assert browser.post(f"{proposal}/apply", data={"select_edits": "true"}).status_code == 422
+    assert browser.post(f"{proposal}/apply", data={"select_edits": "true", "selected_changes": "99"}).status_code == 422
+    assert "Version 1 · Current" in browser.get(path).text
+    assert browser.post(f"{proposal}/apply", data={"select_edits": "true", "selected_changes": "1"}).status_code == 303
+    assert browser.post(f"{proposal}/apply", data={"select_edits": "true", "selected_changes": "2"}).status_code == 303
+    assert browser.get(f"{path}?version=3").status_code == 404
+    assert "Version 2 · Current" in browser.get(path).text
+    assert skipped not in browser.get(proposal).text
+
+    for extension in ("docx", "pdf"):
+        current = browser.get(f"{path}/download/{extension}?version=2")
+        assert current.status_code == 200
+        assert current.headers["cache-control"] == "no-store"
+        assert f"-v2.{extension}" in current.headers["content-disposition"]
+        if extension == "docx":
+            text = "\n".join(p.text for p in Document(BytesIO(current.content)).paragraphs)
+        else:
+            with pymupdf.open(stream=current.content, filetype="pdf") as pdf:
+                text = "\n".join(page.get_text() for page in pdf)
+        assert chosen in text and kept in text
+        assert before not in text and skipped not in text
+
+    original = browser.get(f"{path}/download/docx?version=1")
+    assert before in "\n".join(p.text for p in Document(BytesIO(original.content)).paragraphs)
+    assert browser.get(f"{path}/download/pdf?version=99").status_code == 404
+    with TestClient(browser.app) as other:
+        assert other.get(f"{path}/download/docx").status_code == 404
+
+
 def test_apply_retry_returns_the_same_saved_version(browser):
     path = upload(browser)
     proposal = preview(browser, path)
@@ -816,6 +854,7 @@ def test_concise_experience_button_can_safely_preview_multiple_bullets():
     )
     original, edited = before.splitlines(), result.draft.after.splitlines()
     assert original[0] == edited[0] and original[-1] == edited[-1]
+    assert edited[1].startswith("- Built ")
     for old, new in zip(original[1:3], edited[1:3]):
         assert len(new.split()) <= len(old.split()) * .88
     for detail in ("spaCy", "FAISS", "FastAPI", "Streamlit", "80%", "91%", "256-dim", "300+", "10 min → 2 min", "6 weeks"):
@@ -823,6 +862,55 @@ def test_concise_experience_button_can_safely_preview_multiple_bullets():
     assert "I shortened 2 bullets" in result.answer
     assert "91% matching accuracy" in result.draft.source and "6 weeks" in result.draft.source
     assert metrics["model_calls"] == 0
+
+
+def test_stronger_verbs_preserve_the_contribution_across_roles():
+    from agents import ResumeCoach
+
+    before = ("- Developed a Python API for 400 requests per day.\n"
+              "- Gave product demos to 20 buyers.\n"
+              "- Provided training to 8 care coordinators.\n"
+              "- Performed an audit of 120 invoices.\n"
+              "- Led a 6-person rollout team.\n"
+              "- Originated an intake process for remote clinics.\n"
+              "- Co-led onboarding with the sales director.\n"
+              "- Contributed to the pricing launch.")
+    sections = [{"title": "Professional Experience", "text": before}]
+    result, metrics = ResumeCoach(embed=None).respond(
+        "Use stronger action verbs in my experience.", "", "", None, sections, sections, {}, None, [],
+    )
+    assert result.draft.after.splitlines() == [
+        "- Built a Python API for 400 requests per day.",
+        "- Demonstrated products to 20 buyers.",
+        "- Trained 8 care coordinators.",
+        "- Audited 120 invoices.",
+        "- Spearheaded a 6-person rollout team.",
+        "- Pioneered an intake process for remote clinics.",
+        "- Co-led onboarding with the sales director.",
+        "- Contributed to the pricing launch.",
+    ]
+    assert metrics["model_calls"] == 0
+
+
+@pytest.mark.parametrize(("source", "verb", "expected"), [
+    ("Led onboarding for 20 accounts.", "Spearheaded", "Spearheaded onboarding for 20 accounts."),
+    ("Co-led onboarding for 20 accounts.", "Spearheaded", None),
+    ("Developed an API for 100 customers.", "Pioneered", None),
+    ("Originated a referral process for 7 partners.", "Pioneered", "Pioneered a referral process for 7 partners."),
+])
+def test_requested_opening_verb_checks_the_selected_bullet(source, verb, expected):
+    from agents import ResumeCoach
+
+    untouched = "- Developed a monitoring dashboard."
+    sections = [{"title": "Experience", "text": f"- {source}\n{untouched}"}]
+    result, metrics = ResumeCoach(embed=None).respond(
+        f"Rewrite the first Experience bullet. Start with {verb}.", "", "", None, sections, sections, {}, None, [],
+    )
+    assert metrics["model_calls"] == 0
+    if expected:
+        assert result.draft.after == f"- {expected}\n{untouched}"
+    else:
+        assert result.draft is None and result.needs_fact
 
 
 def test_concise_request_does_not_offer_a_cosmetic_bullet_as_a_rewrite():

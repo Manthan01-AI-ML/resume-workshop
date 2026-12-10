@@ -4,12 +4,25 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 
 | Check | Result |
 | --- | --- |
-| Automated tests | 292 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
+| Automated tests | 298 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
 | Resume extraction | 347 Chrome checks passed across 12 labeled PDF and DOCX uploads and the manual edit flow. Fixtures included two-column, mixed, scanned, and rotated PDFs. |
 | Import recovery | 18 of 18 browser cases passed, including locked, blank, corrupt, and oversized files. |
 | Real resume | Desktop and mobile showed three jobs, two qualifications, five skill groups, and three projects in the correct sections. |
 | Agent workflow | The Google prompt returned hiring guidance and a supported rewrite. A combined Stripe request exercised research, JD matching, and enhancement. |
 | Save and reload | Preview showed the source line and proposed edit. Apply created Version 2, reload restored it, and version comparison showed the change. |
+| Action verbs | A mixed-role resume yielded six proposed openings, including Spearheaded, Pioneered, Built, Demonstrated, Trained and Audited. The preview kept counts, tools and shared contributions. |
+| Selective apply and downloads | Five of six edits were selected and saved in Version 2. Both downloads contained the five edits and retained the unselected wording. Tests cover invalid selections, history and ownership. A four-page PDF retained the last bullet and accented text. |
+
+## Assignment checklist
+
+| Requirement | Implementation |
+| --- | --- |
+| Any three of the four agents | Company Research & Optimization, JD Matching, and Section Enhancement. |
+| Orchestration, context and state | LangChain routes multi-agent requests. Firestore stores the JD, chat, pending questions, proposals and versions. |
+| Required stack | FastAPI, Firebase Firestore, LangChain, Qwen through an OpenAI-compatible endpoint, and Qdrant with local BGE embeddings. |
+| Chat, file upload and edit review | PDF/DOCX upload, follow-ups, requirement evidence, a proposed wording preview with rationale, and explicit Apply. |
+| Requested bonus behavior | Version comparison and a working status while a request runs. The course popup and saved-version exports are additional features. |
+| Handover and AI disclosure | Setup and architecture in [README](README.md), plus [Responsible Use of AI](RESPONSIBLE_AI.md). The existing five-minute recording covers commit 04ccd96. |
 
 ## Failures that shaped the design
 
@@ -34,6 +47,8 @@ The additional 150-prompt suite tests 60 JD and course combinations across 15 ro
 Match scores measure evidence against a specific JD. OCR quality varies with the source. The results cover the tested inputs and local workflows. Production traffic and multilingual OCR accuracy were outside this run.
 
 ## Express learning
+
+The final smoke matrix ran 11 JD scenarios in Chrome, including scanned PDF, engineering, marketing, sales, finance, design, healthcare, supply chain and analytics. The popup opened on comparison before chat for eligible gaps. Fully supported and uncatalogued requirements left the match available without a popup.
 
 The JD-first popup passed nine live Chrome scenarios across engineering, marketing, sales, data science, accounting, product design, healthcare operations, supply chain, and a scanned analytics resume. A sales example projected 33% to 67% because a named certification still needed evidence. Browser checks also covered keyboard dismissal, reopen, reload, the four-course limit, jobs with no relevant courses, and a 360-pixel viewport. The Sarvam run verified all three suggested questions and retained the 15% score and both shortened bullets after Apply and reload.
 

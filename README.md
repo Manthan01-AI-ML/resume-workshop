@@ -1,10 +1,12 @@
-# Resume Workshop — Career Flow Assignment
+# Career Flow Resume Workshop
 
-Import a PDF or DOCX, chat with three resume specialists, review a source-backed edit, and apply it as a new version. The browser and HTTP tests use the same FastAPI endpoints. The editor also supports manual edits through the same Apply path.
+Upload a resume, compare it with a job description, and review suggested changes. Apply the edits you want and download that saved version as an editable DOCX or a text PDF.
 
 ## Run locally
 
-Use Python 3.12, Node.js 24, Java 21 and a local language model. The Firestore emulator uses a demo project and runs without cloud credentials.
+Install Git, Python 3.12, Node.js 24 and Java 21. For model-assisted chat, download [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Match scoring and known wording edits also run without the chat model.
+
+**Terminal 1 · Install and start Firestore**
 
 ```powershell
 git clone https://github.com/Manthan01-AI-ML/resume-workshop.git
@@ -14,13 +16,13 @@ python -m venv .venv
 npx.cmd --yes firebase-tools@15.38.1 emulators:start --only firestore --project demo-careerflow
 ```
 
-In a second terminal, start [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) with [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Replace the two paths with your downloaded executable and model:
+**Terminal 2 · Start the model**
 
 ```powershell
 & 'C:\path\to\llama-server.exe' --model 'C:\path\to\qwen2.5-1.5b-instruct-q4_k_m.gguf' --alias resume-local --host 127.0.0.1 --port 8795 --ctx-size 4096 --parallel 1 --no-ui
 ```
 
-In a third terminal in this directory:
+**Terminal 3 · Start the app from `resume-workshop`**
 
 ```powershell
 $env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8793'
@@ -28,61 +30,49 @@ $env:GOOGLE_CLOUD_PROJECT = 'demo-careerflow'
 .\.venv\Scripts\python -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8794
 ```
 
-Open [the local workshop](http://127.0.0.1:8794/). The first JD match may download the small embedding model. Set `EMBEDDING_CACHE` to reuse a prewarmed cache. `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` support another OpenAI-compatible endpoint with JSON Schema output. Company research uses first-party hiring guidance and public Greenhouse, Lever and Ashby job boards. Set `TAVILY_API_KEY` for broader web discovery. Hiring lookups receive company and role information. If research cannot find a source, paste the posting in chat to continue. Changing the employer clears an unchanged JD from the previous employer.
+Open [the local workshop](http://127.0.0.1:8794/). On macOS or Linux, use `python3.12` for the virtual environment, `.venv/bin/python` for Python commands, `npx` for Firebase, and `export NAME=value` for environment variables. Use the `llama-server` binary for your OS. The first JD match downloads the BGE embedding model and caches it.
 
-## First-run walkthrough
+| Environment variable | Local value or default |
+| --- | --- |
+| `FIRESTORE_EMULATOR_HOST` | `127.0.0.1:8793` for the local emulator |
+| `GOOGLE_CLOUD_PROJECT` | `demo-careerflow` for the local walkthrough |
+| `LLM_BASE_URL` | `http://127.0.0.1:8795/v1` by default |
+| `LLM_MODEL`, `LLM_API_KEY` | `resume-local` and `local` by default. Use the alias and key expected by your endpoint. |
+| `EMBEDDING_CACHE` | Optional path to reuse a BGE model cache |
+| `TAVILY_API_KEY` | Optional key for broader company research |
 
-1. Click **Try sample resume** to open a fictional backend resume with a JD already filled in.
-2. Click **Compare resume**. Open **Requirement evidence** to see two supported requirements and Kubernetes as the gap.
-3. Click **Continue to chat**. Tap a suggested question to send it, or type **Make the first experience bullet more concise. Start with Reviewed.** Open **Review proposal**, inspect the changed line, then click **Apply edit**. Reload and compare with version 1.
+## Try the workflow
 
-Use **New resume** to test PDF or DOCX upload separately. The sections panel shows experience by role, employer and stated dates, followed by duties. Education shows the qualification and institution. Skills stay grouped under any categories supplied by the resume. Use **Edit extracted text** to make a correction, preview it, then apply it as a new version. If a line is ambiguous, the panel preserves it for review.
+1. Choose **Try sample resume** or upload a PDF or DOCX. Check the import receipt for pages read with OCR.
+2. Paste a JD and click **Compare resume**. The sample shows FastAPI and Python evidence with a Kubernetes gap. If a course fits, Express Learning opens over the match result. Close it and click **Continue to chat**.
+3. Choose **Strengthen action verbs**, request a shorter bullet, or ask **Optimize my resume for Google**. To try all three agents together, set the company to Google and ask **Research Google and tailor my experience to this JD. Start the rollout bullet with Reviewed.**
+4. Open **Review proposal**, check the original evidence, and select the changes you want. Click **Apply edit**. Reload to see the saved version, then use **Download** to get an editable DOCX or a PDF. Both use the same single-column layout and the selected saved version.
 
-Try a scanned PDF to see the import receipt. The included English OCR recognizer runs locally after dependency installation. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and checks OCR duplicates against individual text lines. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
+## Architecture
 
-Each app process has one PDF reader thread. It handles the full PDF lifecycle and admits one active import plus one waiting import. Further uploads receive a retry message. DOCX uploads proceed independently.
+| Code | Responsibility |
+| --- | --- |
+| [`app.py`](app.py) + [`resume.html`](resume.html) | FastAPI routes and server-rendered UI. Owns the upload, JD, chat, preview and download flow. A browser session owns each workspace. |
+| [`parsing.py`](parsing.py) + [`resume_structure.py`](resume_structure.py) | Read PDF text and DOCX paragraphs and tables. Run local English OCR on pages that need it. Organize the source into editable sections. |
+| [`agents.py`](agents.py) | LangChain routes clear requests with Python rules and asks the model for intent when phrasing is ambiguous. Company Research and JD Matching feed Section Enhancement. Google Careers and public job boards supply company context. |
+| [`storage.py`](storage.py) | Firestore stores the job context, turns, proposals and immutable saved versions. Apply checks the base version and job revision before saving the selected edits. |
+| [`learning.py`](learning.py) + [`resume_export.py`](resume_export.py) | Curated course lookup from match evidence. Generate DOCX and PDF from the saved section text. |
 
-Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
+JD matching uses local BGE embeddings and Qdrant to find related resume evidence. A fixed rubric computes coverage against required qualifications. Company lookup receives the company and role. The rewrite step sees the relevant source, candidate-confirmed facts and matching requirements. For known wording changes, Python can draft the edit directly. For example, the app can turn “Led a rollout” into “Spearheaded a rollout” and can use “Pioneered” when the source says the candidate originated the work.
 
-## Bonus · Express learning
+## Express Learning
 
-When a comparison finds a required skill covered by the catalogue, **Express Learning** opens with the current and potential evidence scores. Close it to continue, or reopen it from **Explore skill gaps**. Try Kubernetes, GA4, Salesforce CRM, Power BI, medical terminology, or supply chain logistics in different postings. Each course links to a provider and includes a practice task. The projection assumes the candidate can show evidence of the displayed skills. Other requirements are counted separately.
+I added Express Learning so a candidate has a next step when the match shows a gap. The popup pairs specific, trainable gaps with courses and a practice task. Its projection shows the coverage the candidate could reach by demonstrating those skills. Remaining qualifications stay visible.
 
-[learning.py](learning.py) maps required, missing skills to a curated catalogue. It uses the current match and leaves experience minimums and named qualifications in the evidence report. Enrollment figures are rounded from provider listings where shown. Course pricing and enrollment details are on Coursera.
+An approved [Coursera affiliate integration](https://www.coursera.org/about/affiliates) could turn relevant referrals into commission on eligible purchases. The current links go directly to the provider. Enrollment figures shown on cards come from provider listings.
 
-**Business opportunity** · An approved [Coursera affiliate integration](https://www.coursera.org/about/affiliates) could earn commission on eligible purchases, with a clear disclosure next to each participating link. The demo uses direct course links. Relevance to the JD determines recommendations.
+## Verification and AI use
 
-## Follow one edit through the code
-
-1. `parsing.py` imports the resume into sections. It detects simple two-column layouts and uses local OCR for scanned pages, significant image regions and sparse pages with outlined text. The receipt reports where OCR contributed text.
-2. `agents.py` runs a LangChain workflow. Python rules route clear requests. For unfamiliar short messages, the configured LLM can choose a supported conversational intent or ask for clarification. The fallback gets the message and whether a JD or preview is available. It cannot authorize an edit. Company Research and JD Matching pass their results to Section Enhancement. JD Matching uses BGE embeddings, Qdrant and a fixed rubric. Section Enhancement uses known wording changes or a structured model call. The LangChain callback test verifies that enhancement receives the upstream evidence.
-3. `app.py` gives the edit step the current draft, original evidence and explicit candidate confirmations. It stores turns and proposals in Firestore. A pending clarification stores the original request and the input it needs. A short answer can resume that request after reload. An unrelated turn clears the implicit reference to a previous draft.
-4. `storage.py` saves a chat turn, its job context and its proposal together after checking the starting version. Apply writes the new version, the active version and the saved proposal in one Firestore batch guarded by the resume's update time. Repeating Apply on the same proposal reuses the original save.
-5. `resume.html` renders the source, short rationale, before/after, Apply and saved comparison. Reload reads from Firestore.
-
-## Try one combined request
-
-Import a synthetic resume with an Experience section and a bullet such as “Supported a FastAPI rollout by reviewing logs.” Set the company to **Stripe**, paste a short demo JD containing **FastAPI or Flask**, **Python**, and **Kubernetes** on separate lines, then click **Compare resume**. In chat, send **Research Stripe and tailor my experience for this JD. Make the rollout bullet shorter and start with Reviewed.**
-
-Open the proposal, inspect the source, then Apply and reload. To demonstrate clarification, ask to quantify impact. Answer with a specific fact you can confirm, such as ownership of the rollback plan.
-
-Tap **What are the gaps?** after comparing. Then send **Shorten it** and answer **Experience**. After the proposal, ask **Why?** to read its rationale or **Apply it** to surface the review link. Use **Apply edit** on the preview to save it.
-
-To test the assignment's Experience prompt, compare a posting that requires FastAPI, then send **Update my experience section to better match this job description**. With the example rollout bullet, the app previews an update that leads with the candidate's log review.
-
-For the exact company sample, compare the sample JD first, then send **Optimize my resume for Google**. A bullet such as “Supported a FastAPI rollout by reviewing logs” can be rewritten to lead with the contribution already stated in the resume. Open **Company sources** and **Review proposal** to inspect the evidence and draft.
-
-## Verify
-
-With the emulator running and `FIRESTORE_EMULATOR_HOST` set:
+With Firestore running and `FIRESTORE_EMULATOR_HOST` set:
 
 ```powershell
 .\.venv\Scripts\python -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python -m pytest -q
 ```
 
-GitHub Actions runs this suite against a fresh Firestore emulator on pushes and pull requests. The tests build synthetic PDF and DOCX inputs and use controlled model and research replies where exact assertions matter. See [verification](VERIFICATION.md) for browser checks and remaining limitations.
-
-## Responsible use of AI
-
-See [Responsible use of AI](RESPONSIBLE_AI.md) for development assistance, runtime safeguards, and the scope of the accompanying chat trace.
+[Verification](VERIFICATION.md) records the tested workflows and limits. [Responsible Use of AI](RESPONSIBLE_AI.md) describes where I used assistance and how the app handles model output.

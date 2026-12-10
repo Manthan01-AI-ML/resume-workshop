@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Resume workshop</title>
+  <title>Career Flow Resume Workshop</title>
   <style>
     :root {
       color-scheme: light;
@@ -31,13 +31,10 @@
     nav, main { max-width: 1340px; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2.5rem); }
     nav { display: flex; justify-content: space-between; gap: 1rem; align-items: center; min-height: 4rem; }
     nav a { display: inline-flex; align-items: center; min-height: 2.75rem; }
-    .brand { gap: .65rem; color: var(--ink); font-weight: 650; letter-spacing: -.02em; text-decoration: none; }
+    .brand { gap: .65rem; color: var(--ink); font-weight: 650; line-height: 1.2; letter-spacing: -.02em; text-decoration: none; }
     .brand-mark {
-      display: grid; place-items: center; width: 1.85rem; height: 1.85rem;
-      border-radius: .38rem; background: var(--accent);
-    }
-    .brand-mark::after {
-      content: ""; width: .55rem; height: .75rem; border: 1.5px solid var(--paper); border-radius: 1px 3px 1px 1px;
+      display: grid; place-items: center; flex: none; width: 1.85rem; height: 1.85rem;
+      border-radius: .42rem; background: #b4233a; color: #fff; font-size: 1rem; font-weight: 750;
     }
     main { padding-block: 1.75rem 4rem; }
     h1, h2 { line-height: 1.15; margin: 0 0 .65rem; text-wrap: balance; }
@@ -202,13 +199,13 @@
     .evidence-list small { display: block; color: var(--muted); margin-top: .15rem; }
     .agent-detail summary { color: var(--muted); }
     .score { width: fit-content; padding: .3rem .6rem; border-radius: .4rem; background: var(--soft); }
-    .card.learning-dialog { width: min(39rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; color: var(--ink); }
+    .card.learning-dialog { width: min(39rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: .5rem 0 0; color: var(--ink); }
     .learning-dialog[open]:not(:modal) { position: static; width: 100%; max-height: none; }
     .learning-dialog::backdrop { background: #12264299; }
     .learning { padding: 0 1.25rem 1.25rem; }
     .learning-header {
       position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center;
-      gap: .8rem; padding: .9rem 0; background: var(--paper); border-bottom: 1px solid var(--line);
+      gap: .8rem; padding: .4rem 0 .9rem; background: var(--paper); border-bottom: 1px solid var(--line);
     }
     .learning-header h2 { margin: 0; font-size: 1.3rem; }
     .learning-header button { min-height: 2.4rem; }
@@ -245,6 +242,10 @@
     .review, .error-page { max-width: 960px; }
     .review-body { padding: 1.25rem; }
     .review-body .comparison { margin-block: .8rem; }
+    .change-options { min-width: 0; padding: 0; border: 0; margin: 0; }
+    .change-option + .change-option { border-top: 1px solid var(--line); margin-top: .9rem; padding-top: .8rem; }
+    .change-option label { display: flex; align-items: center; gap: .45rem; width: fit-content; }
+    .change-option input { accent-color: var(--accent); margin: 0; }
     .review-body h2 { margin-bottom: .4rem; }
     .review-tools { padding: .85rem 0; border-top: 1px solid var(--line); margin-top: .85rem; }
     .review-tools > :last-child { margin-bottom: 0; }
@@ -305,11 +306,20 @@
     </ul>
   </details>
 {% endmacro %}
+{% macro download_options(resume_id, version) %}
+  <details class="history-menu">
+    <summary>Download</summary>
+    <div class="history" aria-label="Download version {{ version }}">
+      <a href="/resumes/{{ resume_id }}/download/docx?version={{ version }}">Editable DOCX</a>
+      <a href="/resumes/{{ resume_id }}/download/pdf?version={{ version }}">PDF</a>
+    </div>
+  </details>
+{% endmacro %}
 {% set comparing = changes is defined and changes is not none %}
 {% set step = 'Review' if proposal or comparing else 'Tailor' if sections else 'Upload' %}
 <header class="site-header">
   <nav aria-label="Workshop">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Resume workshop</a>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">C</span>Career Flow Resume Workshop</a>
     {% if not error %}
       <ol class="workflow" aria-label="Resume workflow">
         {% for stage in ['Upload', 'Tailor', 'Review'] %}
@@ -335,7 +345,23 @@
     </div>
     <section class="card review-body" aria-labelledby="changes-heading">
       <h2 id="changes-heading">Changed lines</h2>
-      {{ show_changes(proposal.before, proposal.after, changed_lines) }}
+      {% if choices|length > 1 %}
+        <fieldset class="change-options">
+          <legend class="meta">Choose which changes to apply</legend>
+          {% for index, before, after in choices %}
+            <div class="change-option">
+              <label><input type="checkbox" name="selected_changes" value="{{ index }}" form="apply-proposal" checked> Apply change {{ loop.index }}</label>
+              {{ before_after(before.rstrip(), after.rstrip(), true) }}
+            </div>
+          {% endfor %}
+        </fieldset>
+        <details class="review-tools">
+          <summary>View full section</summary>
+          {{ before_after(proposal.before, proposal.after) }}
+        </details>
+      {% else %}
+        {{ show_changes(proposal.before, proposal.after, changed_lines) }}
+      {% endif %}
       {% if proposal.source %}
         <details class="review-tools" open>
           <summary>Why this changed</summary>
@@ -349,11 +375,15 @@
       {% endif %}
     </section>
     {% if proposal.applied is defined %}
-      <p class="card outcome" role="status">Saved as version {{ proposal.applied }}.</p>
+      <div class="actions review-actions">
+        <p class="meta" role="status">Saved as version {{ proposal.applied }}.</p>
+        {{ download_options(resume_id, proposal.applied) }}
+      </div>
     {% elif stale %}
       <p class="card outcome" role="alert">The resume or target job changed. Open the current resume to make a fresh preview.</p>
     {% else %}
-      <form class="actions review-actions" method="post" action="/resumes/{{ resume_id }}/proposals/{{ proposal_id }}/apply">
+      <form id="apply-proposal" class="actions review-actions" method="post" action="/resumes/{{ resume_id }}/proposals/{{ proposal_id }}/apply">
+        {% if choices|length > 1 %}<input type="hidden" name="select_edits" value="true">{% endif %}
         <a href="/resumes/{{ resume_id }}">Back without applying</a>
         <button data-pending="Applying edit…">Apply edit</button>
       </form>
@@ -364,6 +394,7 @@
         <h1>Compare saved versions</h1>
         <p class="meta">{{ filename }}</p>
       </div>
+      {{ download_options(resume_id, version) }}
     </div>
     <section class="card review-body">
       <h2>Version {{ compare }} to {{ version }}</h2>
@@ -394,6 +425,7 @@
           {% if version > 1 %}
             <a class="button-link subtle" href="/resumes/{{ resume_id }}?version={{ version }}&amp;compare={{ version - 1 }}">Compare with version {{ version - 1 }}</a>
           {% endif %}
+          {{ download_options(resume_id, version) }}
         </div>
       {% endif %}
     </div>
@@ -484,6 +516,7 @@
           {% endif %}
           {% if has_experience %}
             <button name="message" value="Make my Experience bullets more concise." data-pending="Asking…">Make my Experience bullets more concise</button>
+            <button name="message" value="Use stronger action verbs in my Experience." data-pending="Asking…">Strengthen action verbs</button>
           {% endif %}
         </form>
         {% endif %}

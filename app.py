@@ -4,11 +4,12 @@ import os
 import re
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
@@ -17,9 +18,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from agents import (ResumeCoach, choose_section, company_reply, evidence_coverage, generate, has_qualification_heading,
                     target_company)
 from learning import suggest_courses
-from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
+from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume, run_pdf_job
+from resume_export import resume_docx, resume_pdf
 from resume_structure import structure_section
-from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn
+from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn, selectable_changes
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
 templates.env.filters["resume_bullet"] = lambda line: BULLET.sub("", line, count=1)
@@ -29,7 +31,7 @@ MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
 SAMPLE_RESUME = [
     {"title": "Summary", "text": "Avery Brooks\nBackend engineer with experience building and supporting Python APIs."},
     {"title": "Experience", "text": "Birch Systems | Backend Engineer\n- Supported a FastAPI rollout by reviewing logs.\n"
-                                     "- Used Python to automate deployment checks."},
+                                     "- Developed Python scripts to automate deployment checks."},
     {"title": "Skills", "text": "Python\nFastAPI\nDocker"},
 ]
 SAMPLE_JD = "Backend Engineer\n\nRequired Qualifications\n- FastAPI\n- Python\n- Kubernetes"
@@ -52,7 +54,7 @@ def set_session_cookie(response, request, token):
 def workspace_back(path):
     if path in {"/resumes", "/resumes/sample"}:
         return "/"
-    return path.split("/proposals/", 1)[0].removesuffix("/preview").removesuffix("/chat")
+    return path.split("/proposals/", 1)[0].split("/download/", 1)[0].removesuffix("/preview").removesuffix("/chat")
 
 
 def recent_turns(resume, count=18):
@@ -73,6 +75,12 @@ def section_diff(before, after):
         ("\n".join(old[a:b]), "\n".join(new[c:d]))
         for operation, a, b, c, d in edits if operation != "equal"
     ]
+
+
+def saved_sections(resume, version, current):
+    if not 1 <= version <= current:
+        raise HTTPException(404, "This resume version could not be found.")
+    return read(resume_version(resume, version))["sections"]
 
 
 def create_app(db=None, coach=None):
@@ -168,9 +176,7 @@ def create_app(db=None, coach=None):
     def render_workspace(request, resume, state, *, version=None, compare=None, job_error=None, job_input=None):
         current = state["active"]
         selected = current if version is None else version
-        if not 1 <= selected <= current:
-            raise HTTPException(404, "This resume version could not be found.")
-        sections = read(resume_version(resume, selected))["sections"]
+        sections = saved_sections(resume, selected, current)
         changes = None
         if compare is not None:
             if not 1 <= compare <= current:
@@ -206,6 +212,26 @@ def create_app(db=None, coach=None):
                       chat_ready=bool(turns or job_match), has_experience=choose_section("experience", sections) is not None,
                       turns=[turn for turn in reversed(turns) if not turn.get("job_setup")], courses=courses,
                       needs_refresh=needs_refresh, projected_score=projected_score, remaining=remaining)
+
+    @app.get("/resumes/{resume_id}/download/{extension}")
+    def download(extension: Literal["pdf", "docx"], access=Depends(workspace), version: int | None = None):
+        resume, state = access
+        selected = state["active"] if version is None else version
+        sections = saved_sections(resume, selected, state["active"])
+        if extension == "pdf":
+            try:
+                content = run_pdf_job(resume_pdf, sections)
+            except ScanUnavailable as error:
+                raise HTTPException(503, "PDF processing is busy. Retry the download in a moment.") from error
+            media_type = "application/pdf"
+        else:
+            content = resume_docx(sections)
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        name = re.sub(r"[^A-Za-z0-9._ -]", "-", Path(state["filename"]).stem).strip(" .-") or "resume"
+        return Response(content, media_type=media_type, headers={
+            "Content-Disposition": f'attachment; filename="{name}-v{selected}.{extension}"',
+            "Cache-Control": "no-store",
+        })
 
     @app.post("/resumes/{resume_id}/preview")
     def preview(access=Depends(workspace), base: int = Form(), section: int = Form(), text: str = Form()):
@@ -303,7 +329,7 @@ def create_app(db=None, coach=None):
             selected = choose_section("experience", sections)
         reply_to_question = bool(same_context and last.get("needs_fact"))
         if (not confirmed and reply_to_question and len(message) <= 500
-                and re.match(r"^(yes[, ]+)?I\s+(owned|led|managed|built|measured|contributed|supported|did|was|helped)\b", message, re.I)):
+                and re.match(r"^(yes[, ]+)?I\s+(owned|led|managed|spearheaded|originated|pioneered|built|measured|contributed|supported|did|was|helped)\b", message, re.I)):
             confirmed = message
         if confirmed and reply_to_question:
             selected = last.get("section") if selected is None else selected
@@ -379,15 +405,20 @@ def create_app(db=None, coach=None):
         resume, state = access
         change = read(resume.collection("proposals").document(proposal_id.hex))
         stale = state["active"] != change["base"] or state.get("job_revision", 0) != change.get("job_revision", 0)
+        if "applied_after" in change:
+            change["after"] = change["applied_after"]
         return render(request, proposal=change, proposal_id=proposal_id.hex,
                       changed_lines=section_diff(change["before"], change["after"]),
+                      choices=selectable_changes(change["before"], change["after"]) if not stale else [],
                       resume_id=resume.id, stale=stale)
 
     @app.post("/resumes/{resume_id}/proposals/{proposal_id}/apply")
-    def apply(proposal_id: UUID, access=Depends(workspace)):
+    def apply(proposal_id: UUID, access=Depends(workspace), select_edits: bool = Form(False),
+              selected_changes: list[int] | None = Form(None)):
         resume, _ = access
         proposal_ref = resume.collection("proposals").document(proposal_id.hex)
-        apply_proposal(db, resume, proposal_ref)
+        selected = set(selected_changes or ()) if select_edits or selected_changes is not None else None
+        apply_proposal(db, resume, proposal_ref, selected)
         return RedirectResponse(f"/resumes/{resume.id}", status_code=303)
 
     return app

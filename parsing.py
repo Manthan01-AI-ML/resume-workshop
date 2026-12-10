@@ -312,14 +312,18 @@ def pdf_text(data, details):
         raise ResumeImportError("This PDF could not be read. Try exporting a fresh copy.") from error
 
 
-def read_pdf(data, details):
+def run_pdf_job(operation, *args):
     # PyMuPDF calls stay on one thread. Accept one active job and one waiting job.
     if not pdf_slots.acquire(blocking=False):
         raise ScanUnavailable("The PDF reader is busy. Wait a moment and try again.")
     try:
-        return pdf_worker.submit(pdf_text, data, details).result()
+        return pdf_worker.submit(operation, *args).result()
     finally:
         pdf_slots.release()
+
+
+def read_pdf(data, details):
+    return run_pdf_job(pdf_text, data, details)
 
 
 def word_lines(container):
