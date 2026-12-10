@@ -879,8 +879,9 @@ def test_model_echo_cannot_become_a_resume_line():
         return schema(after="Updated my experience section to match this job description.", reason="Echoed request.")
 
     current = [{"title": "Experience", "text": "Supported a FastAPI rollout by reviewing logs."}]
-    result, _ = ResumeCoach(model=echo, embed=lambda texts: [[1.0] for _ in texts]).respond(
-        "Update my experience section to better match this job description", "", "FastAPI", None,
+    result, metrics = ResumeCoach(model=echo, embed=lambda texts: [[1.0] for _ in texts]).respond(
+        "Rewrite the first experience bullet to better match this job description", "", "FastAPI", None,
         current, current, {}, None, [],
     )
+    assert metrics["model_calls"] == 1
     assert result.draft is None and "could not ground" in result.answer

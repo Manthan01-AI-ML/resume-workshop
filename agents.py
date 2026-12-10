@@ -825,16 +825,23 @@ class ResumeCoach:
                     result.answer += "Which part did you own, and what impact did you actually measure? Add only facts you can confirm."
                     result.needs_fact = True
                 else:
+                    matching_lines = set()
                     if matches and not using_preview and number is None:
-                        matched_lines = [item["evidence"] for item in matches if item["status"] == "Supported"]
-                        focus = next((i for i in targets if lines[i] in matched_lines), focus)
-                    researched_edit = None
-                    if sources and not matches and not using_preview and not new_fact and number is None:
-                        for index in targets:
-                            researched_edit = action_first(lines[index])
-                            if researched_edit:
-                                focus = index
-                                break
+                        matching_lines = {line for item in matches if item["status"] == "Supported"
+                                          for line in item["evidence"].splitlines()}
+                        focus = next((i for i in targets if lines[i] in matching_lines), focus)
+                    evidence_edit = None
+                    if not using_preview and not new_fact and number is None:
+                        if lines[focus] in matching_lines and re.search(r"\b(?:match|align|tailor)\b", message, re.I):
+                            evidence_edit = action_first(lines[focus])
+                            if evidence_edit:
+                                evidence_edit.reason = "Leads with the contribution that supports the job requirement."
+                        elif sources and not matches:
+                            for index in targets:
+                                evidence_edit = action_first(lines[index])
+                                if evidence_edit:
+                                    focus = index
+                                    break
                     source_lines = [line for line in known if BULLET.match(line)] if marked else known
                     source = max(source_lines or [lines[focus]], key=lambda line: len(set(words(line)) & set(words(lines[focus]))))
                     try:
@@ -857,8 +864,8 @@ class ResumeCoach:
                             rewrite = skills
                         elif wording_edit is not None:
                             rewrite = wording_edit
-                        elif researched_edit is not None:
-                            rewrite = researched_edit
+                        elif evidence_edit is not None:
+                            rewrite = evidence_edit
                         else:
                             metrics["model_calls"] += 1
                             rewrite = self.model(

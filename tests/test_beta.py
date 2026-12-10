@@ -389,6 +389,22 @@ def test_requested_action_first_rewrite_uses_the_original_contribution():
     assert turn.draft.after == "• Reviewed logs to support a FastAPI rollout."
 
 
+def test_jd_tailoring_surfaces_a_grounded_experience_preview_without_generation():
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("The supported JD requirement already has a suitable contribution.")
+
+    sections = [{"title": "Experience", "text": "• Wrote guides.\n• Supported a FastAPI rollout by reviewing logs."}]
+    coach = ResumeCoach(model=unexpected_model, embed=lambda texts: [[1.0] for _ in texts])
+    turn, metrics = coach.respond(
+        "Update my experience section to better match this job description", "", "FastAPI\nKubernetes", None,
+        sections, sections, {}, None, [],
+    )
+    assert turn.score == 50 and metrics["model_calls"] == 0
+    assert turn.draft.after == "• Reviewed logs to support a FastAPI rollout.\n• Wrote guides."
+
+
 @pytest.mark.parametrize("source,proposal", [
     ("Read the dbt output; data engineers authored the models.", "Authored the dbt models."),
     ("Prepared totals; the accountant filed the returns.", "Filed the returns after preparing totals."),

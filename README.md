@@ -56,6 +56,8 @@ Open the proposal, inspect the source, then Apply and reload. To demonstrate cla
 
 To test the chat without setting form fields, send **Check job match** and paste a JD into the next message. Follow up with **What are the gaps?**. Then send **Shorten it** and answer **Experience**. After the proposal, ask **Why?** to read its rationale or **Apply it** to surface the review link. Use **Apply edit** on the preview to save it.
 
+To test the assignment's Experience prompt, send **Update my experience section to better match this job description** before setting the JD. Paste the posting when asked. With the example rollout bullet and a JD requiring FastAPI, the app previews an update that leads with the candidate's log review and shows the match score.
+
 For the exact company sample, start with a fresh workspace and send **Optimize my resume for Google**. A bullet such as “Supported a FastAPI rollout by reviewing logs” can be rewritten to lead with the contribution already stated in the resume. Open **Company sources** and **Review proposal** to inspect the evidence and draft.
 
 ## Verify
