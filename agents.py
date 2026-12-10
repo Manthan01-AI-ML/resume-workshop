@@ -689,7 +689,7 @@ def employer_evidence(sections, employer):
                 continue
             for line in entry["lines"]:
                 if line.strip() and not DOCUMENT_DIRECTIVE.search(line):
-                    evidence.append({"section": index, "title": section["title"],
+                    evidence.append({"section": index, "title": section["title"], "employer": entry["organization"],
                                      "text": BULLET.sub("", line).strip()[:700]})
                 if len(evidence) == 3:
                     return evidence
@@ -1132,8 +1132,11 @@ class ResumeCoach:
         elif topic := resume_question_topic(message):
             if re.search(r"\bwhat (?:did i do|have i done) at\s", message, re.I):
                 result.evidence = employer_evidence(current, topic)
-                result.answer = (f'From your saved work at {topic}: “{result.evidence[0]["text"]}”' if result.evidence
-                                 else f'I don’t see a work example for “{topic}”. Check the employer name on your resume.')
+                if result.evidence:
+                    result.answer = f'From your saved work at {topic}: “{result.evidence[0]["text"]}”'
+                else:
+                    result.answer = f'I don’t see a work example for “{topic}”. Check the employer name on your resume.'
+                    result.clarification = "employer_evidence"
             else:
                 result.evidence = resume_evidence(current, topic, self.embed)
                 result.answer = resume_evidence_reply(result.evidence, topic)

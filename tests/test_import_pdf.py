@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from threading import BoundedSemaphore, Event, get_ident
 
 import pymupdf
 import pytest
 
 from parsing import ResumeImportError, parse_resume
+from resume_export import resume_pdf
 from resume_structure import structure_section
 
 
@@ -13,6 +15,31 @@ def image_of(text, width=500, height=280):
         page = source.new_page(width=width, height=height)
         page.insert_text((25, 32), text, fontsize=17)
         return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
+
+
+def test_pdf_export_keeps_contact_text_searchable_with_default_flags():
+    output = resume_pdf([
+        {"title": "Resume details", "text": "Aria Fiffin\nfiffin@example.org"},
+        {"title": "Experience", "text": "- Improved the handoff process."},
+    ])
+    with pymupdf.open(stream=output, filetype="pdf") as doc:
+        page = doc[0]
+        assert page.search_for("fiffin@example.org")
+        assert "Aria Fiffin" in page.get_text()
+        assert "Improved the handoff process." in page.get_text()
+
+
+def test_pdf_import_expands_latin_ligatures_in_existing_text():
+    page = pymupdf.paper_rect("a4")
+    story = pymupdf.Story("<p>Aria Fiffin</p><p>fiffin@example.org</p><h2>Experience</h2><p>Improved the handoff process.</p>")
+    output = BytesIO()
+    with pymupdf.DocumentWriter(output, "compress") as writer:
+        story.write(writer, lambda *_: (page, page + (36, 36, -36, -36), None))
+    sections = parse_resume("existing.pdf", output.getvalue())
+    assert [item["text"] for item in sections] == [
+        "Aria Fiffin\nfiffin@example.org",
+        "Improved the handoff process.",
+    ]
 
 
 def test_pdf_reads_identity_before_a_higher_right_hand_contact_block():

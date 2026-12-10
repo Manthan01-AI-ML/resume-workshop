@@ -171,6 +171,35 @@ def test_employer_question_cites_only_that_roles_work():
     assert result.draft is None
 
 
+def test_short_employer_followups_keep_searching_the_saved_resume(browser):
+    document = Document()
+    document.add_paragraph("Avery Example")
+    document.add_heading("Experience", 1)
+    for line in (
+        "Analyst | Larch Signal",
+        "- Built a SQL dashboard for monthly reporting.",
+        "Analyst | Cedar Loom",
+        "- Reviewed supplier invoices for billing accuracy.",
+    ):
+        document.add_paragraph(line)
+    stream = BytesIO()
+    document.save(stream)
+    path = browser.post("/resumes", files={"file": ("candidate.docx", stream.getvalue())}).headers["location"]
+    chat = f"{path}/chat"
+    assert browser.post(chat, data={"message": "Check job match", "jd": "SQL\nKubernetes"}).status_code == 303
+    for prompt, evidence in (
+        ("What did I do at Larch Signal?", "Built a SQL dashboard for monthly reporting."),
+        ("And at Cedar Loom?", "Reviewed supplier invoices for billing accuracy."),
+        ("And at Orchard Labs?", "don’t see a work example"),
+        ("And at Larch Signal?", "Built a SQL dashboard for monthly reporting."),
+    ):
+        assert browser.post(chat, data={"message": prompt}).status_code == 303
+        turn = browser.get(path).text.rsplit('<article class="message">', 1)[-1].split("</article>", 1)[0]
+        assert evidence in turn
+        assert ("Resume evidence" in turn) == (prompt != "And at Orchard Labs?")
+        assert "Job Description Matching" not in turn
+
+
 @pytest.mark.parametrize("position", ["last", "final"])
 def test_relative_bullet_edit_keeps_the_first_role_untouched(position):
     from agents import ResumeCoach

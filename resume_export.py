@@ -56,7 +56,9 @@ def pdf_markup(lines):
     fragments = []
     for kind, text in lines:
         tag, prefix = tags[kind]
-        fragments.append(f'<{tag} class="{kind}">{prefix}{escape(text)}</{tag}>')
+        # Split Latin ligature runs so copied text and email addresses keep their spelling.
+        selectable = re.sub(r"f(?=[fil])", "<span>f</span>", escape(text))
+        fragments.append(f'<{tag} class="{kind}">{prefix}{selectable}</{tag}>')
     return "".join(fragments)
 
 

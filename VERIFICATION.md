@@ -18,7 +18,7 @@ Run `python -m pytest -q` with the Firestore emulator running. The public [CI wo
 | Case | Expected behavior |
 | --- | --- |
 | Ask what you did with a technology that only appears under Skills | The reply distinguishes the listing from a specific contribution. An actual work example is quoted and linked to its saved version. |
-| Ask what you did at a named employer | The reply cites the duties from that employer's saved entry. |
+| Ask what you did at a named employer, then ask “And at [another employer]?” | Each reply cites the duties from the corresponding saved entry. |
 | Tailor for “this job description” with an employer already saved | The job and employer remain in place. Naming a new employer switches the target. |
 | Give a measured outcome after the chat asks for impact | The exact value appears in the preview when it is supported by the confirmation. |
 | Confirm a new skill, then apply or remove it | A draft leaves the score unchanged. The applied fact survives later chat and reload. Removing it from the source restores the gap. |
@@ -35,6 +35,7 @@ Run `python -m pytest -q` with the Firestore emulator running. The public [CI wo
 | Import a skills table with a wrapped value | The wrapped items stay under their original skill category. |
 | Import a two-column resume header with contact details above the name in the right column | The name leads the structured view and exports. The contact details remain in the resume. |
 | Upload a DOCX with its name and email in a first-page header table | The contact details appear in the workspace and in both saved export formats. |
+| Search an exported PDF for an email with the letters fi or ff | The exact address stays searchable. Importing a PDF with those Latin ligatures expands them to separate letters. |
 | Download a dense one-page PDF upload after an edit | A compact layout retains all saved text on one page when it fits. Content that needs more space continues on later pages. |
 
 Tests use controlled provider replies for cases such as timeouts and rejected drafts. The browser walkthrough separately exercises a local chat model, the Firestore emulator, live company guidance, and the exported documents. It uses fictional resumes.

@@ -19,6 +19,7 @@ from resume_structure import (BULLET, CAMEL_BOUNDARY, DATE_LINE, EMPLOYER, ROLE,
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
+LATIN_PDF_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"})
 pdf_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="resume-pdf")
 pdf_slots = BoundedSemaphore(2)
 
@@ -472,7 +473,7 @@ def parse_resume(filename, data, *, details=None):
         if details is None:
             details = {}
         details.update(ocr_pages=[], unreadable_pages=[], image_review_pages=[])
-        text = read_pdf(data, details)
+        text = read_pdf(data, details).translate(LATIN_PDF_LIGATURES)
     elif extension == ".docx":
         text = docx_text(data)
     else:

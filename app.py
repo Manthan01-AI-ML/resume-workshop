@@ -339,6 +339,10 @@ def create_app(db=None, coach=None):
             if candidate["base"] == base and "applied" not in candidate:
                 previous = candidate
         selected = int(section) if section else choose_section(request_text, sections)
+        if same_context and (pending == "employer_evidence" or any(item.get("employer") for item in last.get("evidence", []))):
+            workplace = re.fullmatch(r"(?:and\s+)?at\s+(.{1,100}?)[.!?]*", message, re.I)
+            if workplace:
+                request_text = f"What did I do at {workplace[1]}?"
         if same_context and pending == "evidence" and company_reply(message) and len(message.split()) <= 4:
             request_text = f"What evidence do I have for {message.rstrip('.!?')}"
         if same_context and pending == "section":
