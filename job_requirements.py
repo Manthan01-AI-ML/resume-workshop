@@ -58,6 +58,15 @@ def looks_like_posting(text):
     return has_qualification_heading(text) or any(explicit_requirement(line) for line in text.splitlines())
 
 
+def posting_title(jd):
+    title = next((line.strip() for line in jd.splitlines() if line.strip()), "")
+    parts = title.split()
+    if (0 < len(parts) <= 8 and (ROLE.fullmatch(parts[-1]) or parts[-1].casefold() in {"nurse", "physician", "therapist"})
+            and not (BULLET.match(title) or explicit_requirement(title))):
+        return title
+    return ""
+
+
 def qualification_lines(jd):
     lines = jd.splitlines()
     start = next((index for index, line in enumerate(lines)
@@ -76,12 +85,8 @@ def qualification_lines(jd):
                 indent = None
                 clauses.extend(re.split(r";|(?<=[.!?])\s+(?=[A-Z])", line.strip()))
         first = next((i for i, line in enumerate(clauses) if line), None)
-        if first is not None:
-            title = clauses[first]
-            title_words = title.split()
-            if (any(clauses[first + 1:]) and len(title_words) <= 8 and ROLE.fullmatch(title_words[-1])
-                    and not (BULLET.match(title) or explicit_requirement(title))):
-                clauses.pop(first)
+        if first is not None and any(clauses[first + 1:]) and posting_title(clauses[first]):
+            clauses.pop(first)
         preferred = any(qualification_heading(line) in PREFERRED_HEADINGS for line in clauses)
         explicit = [line for line in clauses if explicit_requirement(line)]
         context_lines = [line for line in clauses if re.match(

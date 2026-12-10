@@ -19,6 +19,19 @@ CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])")
 NAME_JOINERS = {"and", "at", "de", "for", "in", "of", "the", "&"}
 
 
+def confirmed_statement(fact):
+    statement = re.split(r"[.!?](?=\s|$)", fact.strip(), maxsplit=1)[0]
+    match = re.fullmatch(
+        r"(?:yes[, ]+)?(?:I\s+)?((?:owned|led|managed|spearheaded|originated|pioneered|built|measured|"
+        r"contributed|supported|helped|reduced|increased|improved|saved|cut|lowered|raised)\s+[^\r\n]{1,220})",
+        statement, re.I,
+    )
+    if not match:
+        return ""
+    statement = match[1].strip()
+    return statement[0].upper() + statement[1:] + "."
+
+
 def section_kind(title):
     """Classify an isolated section heading; return None for ordinary content."""
     words = CAMEL_BOUNDARY.sub(" ", title.rstrip().removesuffix(":")).split()

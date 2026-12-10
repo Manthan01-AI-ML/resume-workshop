@@ -446,15 +446,14 @@
         {% if job_match %}
           <h2 id="job-heading">Job match{% if job_match.company %} · {{ job_match.company }}{% endif %}</h2>
           <p class="match-value"><strong>{{ job_match.score }}%</strong> JD evidence coverage</p>
-          <p class="meta">How much of the job’s required qualifications your resume and confirmed facts support.</p>
+          <p class="meta">How much of the job’s required qualifications your saved resume supports.</p>
           {% if job_match.note %}<p class="meta">{{ job_match.note }}</p>{% endif %}
           <div class="match-actions">
             <a class="button-link" href="#conversation">Continue to chat</a>
             {% if courses %}<a href="#express-learning" data-learning-open aria-haspopup="dialog">Explore skill gaps</a>{% endif %}
           </div>
-          {% if needs_refresh %}<p class="meta">Compare again to include your latest confirmed facts.</p>{% endif %}
           {% set required_gaps = job_match.matches | rejectattr('preferred') | rejectattr('status', 'equalto', 'Supported') | list %}
-          {{ requirement_evidence(job_match.matches, required_gaps and not courses and not needs_refresh) }}
+          {{ requirement_evidence(job_match.matches, required_gaps and not courses) }}
           <details class="job-edit"{% if job_error %} open{% endif %}><summary>Change job description</summary>
         {% else %}
           <h2 id="job-heading">Add a job description</h2>

@@ -112,6 +112,28 @@ def test_applied_manual_corrections_refresh_coverage_and_courses(sample):
     assert "Fundamentals of Kubernetes Deployment" in check_match(client, path)
 
 
+@pytest.mark.parametrize("later_turns", [0, 18])
+def test_confirmed_fact_only_counts_in_the_versions_that_contain_it(sample, later_turns):
+    client, path = sample
+    assert "67%</strong> JD evidence coverage" in check_match(client, path)
+    chat = path + "/chat"
+    assert client.post(chat, data={"message": "Edit my first Experience bullet", "section": 1,
+                                   "confirmed": "I built Kubernetes deployments."}).status_code == 303
+    preview = re.search(r'href="([^"]+/proposals/[^"]+)">Review proposal', client.get(path).text)[1]
+    assert "67%</strong> JD evidence coverage" in check_match(client, path)
+    assert client.post(preview + "/apply").status_code == 303
+    assert "100%</strong> JD evidence coverage" in client.get(path).text
+    for _ in range(later_turns):
+        assert client.post(chat, data={"message": "What did I do with FastAPI?"}).status_code == 303
+    assert "100%</strong> JD evidence coverage" in check_match(client, path)
+    correction = client.post(path + "/preview", data={"base": 2, "section": 1,
+                                                       "text": "Supported a FastAPI rollout."})
+    assert client.post(correction.headers["location"] + "/apply").status_code == 303
+    page = client.get(path).text
+    assert "67%</strong> JD evidence coverage" in page
+    assert "Fundamentals of Kubernetes Deployment" in page
+
+
 def test_rephrasing_does_not_create_new_match_evidence(sample):
     client, path = sample
     jd = "Required Qualifications\n- Built Python scripts\n- FastAPI"
@@ -230,7 +252,7 @@ def test_either_can_introduce_complete_branches_without_parentheses():
     assert match_jd(jd, [{"text": "Python\nGo"}], [], None)[1] == 50
 
 
-def test_new_confirmation_hides_old_suggestions_until_match_is_refreshed(sample):
+def test_confirmation_without_apply_preserves_current_suggestions(sample):
     client, path = sample
     assert "Fundamentals of Kubernetes Deployment" in check_match(client, path)
     response = client.post(path + "/chat", data={
@@ -239,10 +261,10 @@ def test_new_confirmation_hides_old_suggestions_until_match_is_refreshed(sample)
         "confirmed": "I built Kubernetes deployment checks.",
     })
     assert response.status_code == 303
-    assert "Fundamentals of Kubernetes Deployment" not in client.get(path).text
+    assert "Fundamentals of Kubernetes Deployment" in client.get(path).text
     after = check_match(client, path)
-    assert "100% JD evidence coverage" in after
-    assert "Close skill gaps with Express learning" not in after
+    assert "67% JD evidence coverage" in after
+    assert "Close skill gaps with Express learning" in after
 
 
 def test_projection_only_counts_gaps_with_recommendations(sample):

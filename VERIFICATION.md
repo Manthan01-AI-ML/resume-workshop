@@ -1,34 +1,31 @@
 # Verification
 
-Run `python -m pytest -q` with the Firestore emulator. The submission bundle includes the exact commit, GitHub Actions results, a fresh-clone test report, and the browser evidence from the demo. Some automated tests use controlled model or search responses so they can assert what happens when a provider fails or returns an unsafe edit.
+Run `python -m pytest -q` with the Firestore emulator running. The public [CI workflow](.github/workflows/ci.yml) installs the project dependencies and starts its own emulator. The final submission includes the run URL, test reports, and browser results for the submitted commit.
 
-## Assignment requirements
+## Reviewer walkthrough
 
-| Requirement | What to check |
+| Check | What to look for |
 | --- | --- |
-| Three specialist agents | Ask “Optimize my resume for Google,” then try a combined research, JD match, and section edit. Run details shows which LangChain steps ran. |
-| Context and state | Follow up after a company or section question. Reload for saved messages, the target job, previews, and versions. |
-| Required stack | FastAPI, LangChain, Firebase Firestore, a Qwen-compatible chat endpoint, and Qdrant retrieval over local BGE embeddings. |
-| Upload, chat, and change review | Upload PDF or DOCX. Compare the posting or open chat directly. Check the original line, the suggested change, and the rationale. |
-| Bonus interactions | Compare saved versions, see request status while the assistant works, and download a selected version. |
-| Submission materials | The README explains setup and architecture. The private bundle contains the five-minute demo and the prompt trace described in [Responsible Use of AI](RESPONSIBLE_AI.md). |
+| Import and organize | Upload a text PDF, scanned PDF, or DOCX. Confirm the extracted sections and check pages marked for OCR review. |
+| Match a posting | Paste a JD and inspect its required and preferred qualifications. Open each requirement to see the evidence behind the result. |
+| Chat and follow up | Ask about the work described in the resume, then about fit for the same role. If details are missing, the reply asks for the specific section or fact needed. |
+| Coordinate the three specialists | Ask “Optimize my resume for Google,” then combine company research, JD matching, and a section edit. Inspect the sources, run details, and proposed change. |
+| Review and save | Read the before/after and source. Apply selected changes, reload, compare versions, then open a DOCX and PDF export of the saved version. |
+| Explore skill gaps | Check a gap with a course and a practice task. In the sales example the separate certification remains outstanding. |
 
-## Regression checks
+## Release regressions
 
-| If this happens | Expected result |
+| Case | Expected behavior |
 | --- | --- |
-| Candidate corrects an extracted skill and clicks Apply | The saved correction refreshes coverage and any recommendations. Removing the skill restores the gap. |
-| Candidate applies a wording-only suggestion | The display text changes. The original evidence still drives the match. |
-| A posting has a title and company intro, followed by “Must have experience with FastAPI” | The match uses the requirement. Preferred items are shown separately and excluded from the score. |
-| A short posting names a role, then gives Python and Kubernetes as requirements | The denominator is two. A Python-only resume scores 50%. Reload recalculates cached matches made under the old rubric. |
-| The JD asks for `(Python and SQL) or (Java and Go)` | One complete branch is enough. Evidence split across two incomplete branches earns partial credit. |
-| The candidate asks about customer support or why they would be selected | Chat can cite a relevant Zendesk ticket bullet as related evidence. The selection answer prioritizes a real role-relevant accomplishment and identifies a remaining gap. |
-| Candidate says “Can you bring the log-review contribution to the forefront?” | Review shows the existing contribution up front. If the target is unclear, the next reply can identify the section and bullet. |
-| Candidate asks where a skill appears | Chat quotes a saved line and links to its section and version. A missing skill prompts a clarification. Instructions embedded in the document supply no evidence. |
-| The candidate previews an edit, then the resume or the target JD changes | Apply asks for a fresh preview. Retrying an applied proposal keeps the existing save. |
-| A recommendation covers a skill but the job also requires a specific certification | The projection still shows the missing certification. A gap without a related course stays visible under Requirement evidence. |
-| A resume uses columns, a scanned page, or an unfamiliar layout | Check the structured fields against the upload. OCR can misread characters and some layouts need a manual correction. |
+| Ask what you did with a technology that only appears under Skills | The reply distinguishes the listing from a specific contribution. An actual work example is quoted and linked to its saved version. |
+| Tailor for “this job description” with an employer already saved | The job and employer remain in place. Naming a new employer switches the target. |
+| Give a measured outcome after the chat asks for impact | The exact value appears in the preview when it is supported by the confirmation. |
+| Confirm a new skill, then apply or remove it | A draft leaves the score unchanged. The applied fact survives later chat and reload. Removing it from the source restores the gap. |
+| Rephrase a bullet without adding evidence | The saved display text changes and the score stays the same. |
+| Compare unrelated tenure, an upper bound, or a learning goal | An unrelated role and a future goal earn no direct credit. An upper bound provides partial support only when the activity matches. |
+| Compare grouped requirements or a posting with no headings | One complete alternative satisfies an or group. The position title and preferred qualifications stay outside the score. |
+| Change the target or resume with a preview open | Apply asks for a fresh preview. Retrying an applied proposal keeps the saved version. |
 
-The course audit included 17 Chrome scenarios across sales, marketing, healthcare, education, HR, support, design, accounting, analytics, logistics and engineering. It used DOCX, text PDF, and scanned PDF specimens. The initial audit checked the mobile popup at 360 px. See the final bundle for the recorded scenarios on the submitted commit.
+Tests use controlled provider replies for cases such as timeouts and rejected drafts. The browser walkthrough separately exercises a local chat model, the Firestore emulator, live company guidance, and the exported documents. It uses fictional resumes.
 
-Coverage measures evidence against a posting. Production load and multilingual OCR accuracy are outside this local verification.
+Local verification covers representative formats and roles. Production load, multilingual OCR accuracy, and arbitrary resume layouts remain outside that scope.

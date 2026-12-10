@@ -5,7 +5,9 @@ from fastapi import HTTPException
 from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition
 from google.cloud import firestore
 
+from job_requirements import includes
 from parsing import MAX_TEXT
+from resume_structure import confirmed_statement
 
 
 def read(reference, transaction=None):
@@ -19,18 +21,34 @@ def resume_version(resume, version):
     return resume.collection("versions").document(str(version))
 
 
+def include_confirmations(evidence, text, facts):
+    statements = dict.fromkeys(map(confirmed_statement, facts))
+    additions = [statement for statement in statements if includes(text, statement) and not includes(evidence, statement)]
+    return "\n".join([evidence, *additions])
+
+
 def version_evidence(resume, version, saved):
-    if "evidence" in saved:
-        return saved["evidence"]
     if version == 1:
         return saved["sections"]
-    # Older versions recorded the origin on the proposal, without an evidence snapshot.
-    evidence = read(resume_version(resume, 1))["sections"]
+    if "evidence" in saved and saved.get("evidence_includes_confirmations"):
+        return saved["evidence"]
+    evidence = saved.get("evidence")
+    if evidence is None:
+        evidence = read(resume_version(resume, 1))["sections"]
     applied = resume.collection("proposals").where(filter=firestore.FieldFilter("applied", "<=", version))
     for snapshot in applied.order_by("applied").stream():
         proposal = snapshot.to_dict()
-        if "reason" not in proposal:
-            evidence[proposal["section"]]["text"] = proposal.get("applied_after", proposal["after"])
+        index = proposal["section"]
+        after = proposal.get("applied_after", proposal["after"])
+        if "reason" not in proposal and "evidence" not in saved:
+            evidence[index]["text"] = after
+        elif "reason" in proposal:
+            # A legacy confirmation is evidence only if its applied edit and this version both contain it.
+            retained = [fact for fact in proposal.get("confirmed_facts", [])
+                        if includes(after, confirmed_statement(fact))]
+            evidence[index]["text"] = include_confirmations(
+                evidence[index]["text"], saved["sections"][index]["text"], retained,
+            )
     return evidence
 
 
@@ -113,12 +131,15 @@ def apply_proposal(db, resume, proposal_ref, selected=None):
             raise HTTPException(422, "The selected changes would put the resume over 30,000 characters.")
         next_version = current + 1
         update = {"active": next_version}
-        if "reason" not in proposal:
-            evidence[index]["text"] = after
-            if state.get("job_match"):
-                update["job_match"] = {**state["job_match"], "evidence_stale": True}
+        before_evidence = evidence[index]["text"]
+        evidence[index]["text"] = (after if "reason" not in proposal else
+                                   include_confirmations(before_evidence, after, proposal.get("confirmed_facts", [])))
+        if state.get("job_match") and evidence[index]["text"] != before_evidence:
+            update["job_match"] = {**state["job_match"], "evidence_stale": True}
         batch = db.batch()
-        batch.create(resume_version(resume, next_version), {"sections": sections, "evidence": evidence})
+        batch.create(resume_version(resume, next_version), {
+            "sections": sections, "evidence": evidence, "evidence_includes_confirmations": True,
+        })
         batch.update(resume, update, option=db.write_option(last_update_time=snapshot.update_time))
         saved = {"applied": next_version}
         if after != proposal["after"]:

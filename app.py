@@ -21,7 +21,7 @@ from job_requirements import looks_like_posting
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume, run_pdf_job
 from resume_export import resume_docx, resume_pdf
-from resume_structure import structure_section
+from resume_structure import confirmed_statement, structure_section
 from storage import (apply_proposal, create_resume, job_changes, read, refresh_match, resume_version, save_turn,
                      selectable_changes, version_evidence)
 
@@ -30,7 +30,7 @@ templates.env.filters["resume_bullet"] = lambda line: BULLET.sub("", line, count
 SESSION_COOKIE = "careerflow_session"
 SESSION_TOKEN = re.compile(r"[\w-]{43}", re.ASCII)
 MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
-MATCH_RUBRIC = 2
+MATCH_RUBRIC = 3
 SAMPLE_RESUME = [
     {"title": "Summary", "text": "Avery Brooks\nBackend engineer with experience building and supporting Python APIs."},
     {"title": "Experience", "text": "Birch Systems | Backend Engineer\n- Supported a FastAPI rollout by reviewing logs.\n"
@@ -196,15 +196,13 @@ def create_app(db=None, coach=None):
             changes = [(item["title"], previous["text"], item["text"], section_diff(previous["text"], item["text"]))
                        for previous, item in zip(older, sections) if previous["text"] != item["text"]]
         turns = recent_turns(resume)
-        latest_match = next((turn for turn in turns if turn.get("matches") or turn.get("confirmed")), {})
         job_match = state.get("job_match") or next((turn for turn in turns if turn.get("score") is not None), None)
         if not state.get("jd") or (job_match and job_match.get("job_revision", 0) != state.get("job_revision", 0)):
             job_match = None
         if selected == current and job_match and (job_match.get("evidence_stale")
                                                   or job_match.get("rubric") != MATCH_RUBRIC):
             evidence = version_evidence(resume, current, saved)
-            facts = [turn["confirmed"] for turn in turns if turn.get("confirmed")][:12]
-            rows, score, note = coach.score(state["jd"], evidence, facts)
+            rows, score, note = coach.score(state["jd"], evidence, [])
             job_match = match_snapshot(state.get("job_revision", 0), state.get("company", ""), rows, score)
             if note:
                 job_match["note"] = note.strip()
@@ -212,10 +210,7 @@ def create_app(db=None, coach=None):
         if job_match and job_match.get("score") is None:
             job_match = None
         courses, projected_score, remaining = [], None, 0
-        needs_refresh = bool(job_match and (job_match.get("needs_refresh") or (
-            "job_match" not in state and latest_match.get("confirmed") and latest_match.get("score") is None
-        )))
-        if selected == current and job_match and not needs_refresh:
+        if selected == current and job_match:
             rows = job_match["matches"]
             courses = suggest_courses(rows)
             gaps = {requirement for requirement, _ in courses}
@@ -234,7 +229,7 @@ def create_app(db=None, coach=None):
                       chat_ready=bool(turns or job_match or request.query_params.get("chat") == "1"),
                       has_experience=choose_section("experience", sections) is not None,
                       turns=[turn for turn in reversed(turns) if not turn.get("job_setup")], courses=courses,
-                      needs_refresh=needs_refresh, projected_score=projected_score, remaining=remaining)
+                      projected_score=projected_score, remaining=remaining)
 
     @app.get("/resumes/{resume_id}/download/{extension}")
     def download(extension: Literal["pdf", "docx"], access=Depends(workspace), version: int | None = None):
@@ -364,27 +359,24 @@ def create_app(db=None, coach=None):
             selected = choose_section("experience", sections)
         reply_to_question = bool(same_context and last.get("needs_fact"))
         if (not confirmed and reply_to_question and len(message) <= 500
-                and re.match(r"^(yes[, ]+)?I\s+(owned|led|managed|spearheaded|originated|pioneered|built|measured|contributed|supported|did|was|helped)\b", message, re.I)):
+                and re.match(r"^(?:yes[, ]+)?I\s+", message, re.I) and confirmed_statement(message)):
             confirmed = message
         if confirmed and reply_to_question:
             selected = last.get("section") if selected is None else selected
         if confirmed and selected is None:
             raise HTTPException(422, "Choose the section this confirmed fact belongs to.")
         section_facts = {}
-        match_facts = []
         for turn in turns:
-            if turn.get("confirmed"):
+            if turn.get("confirmed") and turn.get("base") == base:
                 section_facts.setdefault(turn.get("section"), []).append(turn["confirmed"])
-                match_facts.append(turn["confirmed"])
         if confirmed:
             section_facts.setdefault(selected, []).insert(0, confirmed)
-            match_facts.insert(0, confirmed)
             if reply_to_question:
                 request_text = last.get("clarification_request") or "Use the confirmed fact in the requested edit"
         if not previous and same_context and last.get("matches") and message.casefold().rstrip(".?!") == "why":
             request_text = "What are the gaps?"
         result, metrics = coach.respond(request_text, state.get("company", ""), state.get("jd", ""),
-                                        selected, sections, baseline, section_facts, previous, match_facts[:12],
+                                        selected, sections, baseline, section_facts, previous, [],
                                         confirmed)
         if job_setup and result.score is None:
             return render_workspace(request, resume, initial,
@@ -406,8 +398,6 @@ def create_app(db=None, coach=None):
             data["job_setup"] = True
         if result.score is not None:
             changes["job_match"] = match
-        elif confirmed and initial.get("job_match"):
-            changes["job_match"] = {**initial["job_match"], "needs_refresh": True}
         if result.clarification or result.needs_fact:
             data["clarification"] = result.clarification or "fact"
             data["clarification_request"] = request_text

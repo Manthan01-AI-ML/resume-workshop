@@ -511,13 +511,27 @@ def test_clarification_then_follow_up_carries_the_confirmed_fact():
     assert observed[0]["confirmed_facts"] == ["I owned the rollback plan."]
 
 
+def test_measured_outcome_follow_up_retains_the_full_decimal():
+    from agents import ResumeCoach
+
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(embed=None)),
+                        follow_redirects=False)
+    path = upload(client)
+    client.post(path + "/chat", data={"message": "Quantify my experience bullet."})
+    assert "what impact did you actually measure" in client.get(path).text
+    client.post(path + "/chat", data={"message": "I reduced the ticket backlog by 30.5% in one quarter."})
+    page = client.get(path).text
+    preview = re.search(r'href="([^"]+/proposals/[^"]+)">Review proposal', page)[1]
+    assert "Reduced the ticket backlog by 30.5% in one quarter." in client.get(preview).text
+
+
 def test_company_timeout_returns_jd_only_without_leaking_resume_text():
     import httpx
     from agents import ResumeCoach
 
     def search(company, role):
         assert company == "Example"
-        assert role == "engineering"
+        assert role == "careers"
         raise httpx.ReadTimeout("Fixture timeout")
 
     def model(schema, task, **data):
@@ -804,7 +818,7 @@ def test_resume_summary_and_company_clarification_across_requests():
         assert expected in page
         assert "Review proposal" not in page and "Version 2" not in page
     assert "The company describes how it assesses engineering candidates." in page
-    assert calls == [("OpenAI", "engineering")]
+    assert calls == [("OpenAI", "careers")]
 
 
 def test_pending_company_accepts_a_new_intent_instead_of_a_company():
@@ -1126,6 +1140,62 @@ def test_generic_hiring_process_needs_a_company_name():
     assert not result.needs_intent and "check your match or work on one section" in result.answer
 
 
+@pytest.mark.parametrize("prompt", [
+    "Tailor my resume for this job description",
+    "Tailor my resume for this job",
+    "Tailor my resume for a data scientist role",
+    "Tailor my resume for this role at Example Hospitals",
+])
+def test_tailoring_for_this_job_description_keeps_the_saved_target(prompt):
+    from agents import ResumeCoach
+
+    def no_inferred_employer(company, role):
+        assert company == "Example Hospitals"
+        return []
+
+    db = Client(project="demo-careerflow-test")
+    client = TestClient(create_app(db, ResumeCoach(embed=None, search=no_inferred_employer)), follow_redirects=False)
+    path = client.post("/resumes/sample").headers["location"]
+    jd = "Backend Engineer\nPython is required.\nKubernetes is required."
+    assert client.post(path + "/chat", data={"message": "Check job match", "jd": jd,
+                                            "company": "Example Hospitals", "job_setup": True}).status_code == 303
+    resume = db.collection("resumes").document(path.rsplit("/", 1)[1])
+    revision = resume.get().to_dict()["job_revision"]
+    assert client.post(path + "/chat", data={"message": prompt}).status_code == 303
+    state = resume.get().to_dict()
+    assert (state["company"], state["jd"], state["job_revision"]) == ("Example Hospitals", jd, revision)
+
+
+def test_company_research_uses_the_saved_role():
+    from agents import ResumeCoach
+
+    def public_guidance(company, role):
+        assert (company, role) == ("Northwind", "Staff Nurse")
+        return [{"title": "Careers", "url": "https://example.com", "text": "Patient care"}]
+
+    sections = [{"title": "Experience", "text": "- Recorded patient observations."}]
+    result, _ = ResumeCoach(embed=None, search=public_guidance).respond(
+        "Research Northwind", "Northwind", "Staff Nurse\nQualifications\n- BLS",
+        None, sections, sections, {}, None, [],
+    )
+    assert result.sources and not result.draft
+
+
+@pytest.mark.parametrize(("guidance", "edited"), [
+    ("Invoice accuracy and invoice totals.", "Reviewed invoice totals to support billing."),
+    ("Employee onboarding and training guides.", "Reviewed training guides to support onboarding."),
+])
+def test_company_tailoring_prefers_the_contribution_supported_by_guidance(guidance, edited):
+    from agents import ResumeCoach
+
+    sources = [{"title": "Careers", "url": "https://example.com", "text": guidance}]
+    sections = [{"title": "Experience", "text": "- Supported billing by reviewing invoice totals.\n"
+                                               "- Supported onboarding by reviewing training guides."}]
+    coach = ResumeCoach(embed=None, search=lambda *_: sources)
+    result, _ = coach.respond("Optimize my resume for Example", "Example", "", 0, sections, sections, {}, None, [])
+    assert edited in result.draft.after
+
+
 @pytest.mark.parametrize("message", ["Why they will select me", "Why would they hire me?"])
 def test_selection_question_has_a_short_evidence_based_answer(message):
     from agents import ResumeCoach
@@ -1160,7 +1230,7 @@ def test_selection_answer_prefers_the_relevant_accomplishment_over_the_first_ski
 
 
 @pytest.mark.parametrize(("message", "intent", "section", "expected"), [
-    ("Am I in the running?", "match", "overview", "Your resume shows evidence for “FastAPI”."),
+    ("Am I in the running?", "match", "overview", "The resume supports 1 of 2 required qualifications."),
     ("Out of all of this, what should go first?", "highlight", "overview", "Lead with this line from your resume."),
     ("My academic background?", "resume", "education", "Education: BSc in Computing."),
     ("How do they hire people over there?", "research", "overview", "Which company should I research?"),
@@ -1183,6 +1253,24 @@ def test_off_script_message_uses_a_bounded_intent_fallback(message, intent, sect
     )
     assert expected in result.answer
     assert not result.draft and metrics["model_calls"] == 1
+    if intent == "match":
+        assert "Supported a FastAPI rollout" in result.answer and "Kubernetes" in result.answer
+
+
+@pytest.mark.parametrize(("experience", "expected"), [
+    ("- Supported a FastAPI rollout by reviewing logs.", "Supported a FastAPI rollout by reviewing logs."),
+    ("- Wrote onboarding guides.", "lists “FastAPI” but gives no specific example"),
+    ("- Reviewed logs; another team built the FastAPI app.", "lists “FastAPI” but gives no specific example"),
+])
+def test_work_question_answers_with_the_saved_contribution_or_identifies_a_skill_only(experience, expected):
+    from agents import ResumeCoach
+
+    sections = [{"title": "Experience", "text": experience}, {"title": "Skills", "text": "Python, FastAPI"}]
+    result, metrics = ResumeCoach(embed=None).respond(
+        "What did I do with FastAPI?", "", "", None, sections, sections, {}, None, [],
+    )
+    assert expected in result.answer
+    assert result.evidence and result.draft is None and metrics["model_calls"] == 0
 
 
 def test_clear_chat_and_router_failure_still_return_useful_replies():

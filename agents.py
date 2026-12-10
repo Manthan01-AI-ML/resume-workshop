@@ -18,10 +18,10 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient, models
-from job_requirements import (SKILL_ALIASES, includes, normalized, requirements, skill_evidence,
+from job_requirements import (SKILL_ALIASES, includes, normalized, posting_title, requirements, skill_evidence,
                               skill_expression, skill_terms, words)
 from parsing import BULLET
-from resume_structure import section_kind
+from resume_structure import confirmed_statement, section_kind
 
 
 class Rewrite(BaseModel):
@@ -103,15 +103,6 @@ def verify_draft(draft, facts):
     return all(any(negative == known_negative and shared == known_shared and includes(known, claim)
                    for known, known_negative, known_shared in known_claims)
                for claim, negative, shared in ownership_claims(draft.after))
-
-
-def confirmed_statement(fact):
-    match = re.match(r"^(?:yes[, ]+)?(?:I\s+)?((?:owned|led|managed|spearheaded|originated|pioneered|built|measured|contributed|supported|helped)"
-                     r"\b[^\r\n.!?]{1,220})(?:[.!?]|$)", fact, re.I)
-    if not match:
-        return ""
-    statement = match[1].strip()
-    return statement[0].upper() + statement[1:] + "."
 
 
 @lru_cache(maxsize=1)
@@ -213,7 +204,7 @@ def greenhouse_sources(company, role, slug):
         response = client.get(f"{api}/jobs")
         response.raise_for_status()
         jobs = response.json().get("jobs", [])
-        role_terms = set(words(role)) | {"engineer", "engineering", "developer"}
+        role_terms = set(words(role)) - {"and", "for", "the"}
         jobs.sort(key=lambda job: len(role_terms.intersection(words(job["title"]))), reverse=True)
         sources = [{"title": f"{name} careers", "url": f"https://job-boards.greenhouse.io/{slug}",
                     "text": hiring_text(board.get("content"))}]
@@ -278,9 +269,11 @@ def semantic_neighbors(rows, evidence, embed, *, min_score=.55):
                       if point.score > min_score) for query in queries]
 
 
-DENIAL = r"\b(?:no (?:prior )?experience|without (?:prior )?experience|never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b"
+DENIAL = (r"\b(?:(?:no|without) (?:[\w+#.-]+ ){0,5}(?:experience|exposure)|"
+          r"never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b")
 NON_PRACTICE = (DENIAL + r"|\b(?:on (?:the |our )?roadmap|no (?:(?:[\w-]+\s+){0,3}testing|project use)|"
-                r"did not|not for|without (?:using|assigning)|(?:completed|attended|watched)\b[^.;]*(?:webinar|course|tutorial|workshop|demo))\b")
+                r"did not|not for|without (?:using|assigning)|(?:completed|attended|watched)\b[^.;]*(?:webinar|course|tutorial|workshop|demo)|"
+                r"interested in (?:learning|using|working with)|(?:plan|hope|aim) to (?:learn|use|work with))\b")
 THIRD_PARTY_SUBJECT = re.compile(
     r"^(?:(?:the|our|a)\s+)?(?:[\w-]+\s+){0,2}"
     r"(?:team|supervisor|registrar|accountant|engineers?|producer|contractor|manager|lead|colleague|"
@@ -288,7 +281,7 @@ THIRD_PARTY_SUBJECT = re.compile(
     re.I,
 )
 def evidence_clauses(line):
-    for clause in re.split(r"(?<=[.!?])\s+(?=[A-Z])|[;\n]", line):
+    for clause in re.split(r"(?<=[.!?])\s+(?=[A-Z])|[;\n]|(?:,\s*|\s+)(?i:but|however|although|yet)\s+", line):
         if THIRD_PARTY_SUBJECT.match(BULLET.sub("", clause).strip()):
             continue
         denied = re.search(NON_PRACTICE, clause, re.I)
@@ -311,10 +304,13 @@ ACTION_WORDS = {
     "calibrate": r"calibrat(?:e|ed|ing)", "merge": r"merg(?:e|ed|ing)", "assign": r"assign(?:ed|ing)?",
     "update": r"updat(?:e|ed|ing)", "flag": r"flag(?:ged|ging)?", "track": r"track(?:ed|ing)?",
     "train": r"train(?:ed|ing)?", "check": r"check(?:ed|ing)?",
+    "forecast": r"forecast(?:s|ed|ing)?", "interview": r"interview(?:s|ed|ing)?",
     "escalate": r"(?:escalat|rais)(?:e|ed|ing)", "improve": r"(?:improv|reduc)(?:e|ed|ing)",
 }
 ACTION_TERMS = {f"action:{word}" for word in ACTION_WORDS}
 MATCH_FILLER = set("a an the at for with using of in on and or experience hands proficiency knowledge".split())
+MINIMUM_REQUIREMENT = re.compile(r"\b(at least|more than)\s+(\d{1,9}(?:,\d{3}){0,3})\s+([\w-]+)", re.I)
+UPPER_BOUND = re.compile(r"\b(?:up to|at most|fewer than|less than|under|maximum of)\s*$", re.I)
 
 
 def claim_terms(text):
@@ -363,16 +359,25 @@ def qualification_evidence(label, lines):
     degree = re.fullmatch(r"(.+?) degree", label)
     if degree:
         return find(r"\b(?:bachelor|master|associate|ph\.d|[bma]\.(?:s|a|ed|eng)\.)", re.escape(degree[1])), ""
-    threshold = re.search(r"\b(at least|more than)\s+([\d,]+)\s+(\w+)", label)
+    threshold = MINIMUM_REQUIREMENT.search(label)
     if threshold:
         comparator, amount, unit = threshold.groups()
         minimum = int(amount.replace(",", "")) + (comparator == "more than")
-        pattern = rf"\b(\d{{1,9}}(?:,\d{{3}})*)\s+(?:[a-z-]+\s+){{0,2}}{re.escape(unit)}\b"
-        snippets = [(line, int(match[1].replace(",", ""))) for line in lines
-                    for clause in evidence_clauses(line) if (match := re.search(pattern, clause, re.I))]
-        enough = next((line for line, count in snippets if count >= minimum and
-                       re.search(r"\b(?:forecast\w*|portfolio|train\w*|buildings)\b", line, re.I)), "")
-        return enough, snippets[0][0] if snippets else ""
+        unit_pattern = re.escape(unit) if unit.endswith("ss") else re.escape(unit.removesuffix("s")) + "s?"
+        pattern = re.compile(rf"(?<![\w.,])(\d{{1,9}}(?:,\d{{3}})*)\+?\s+{unit_pattern}\b", re.I)
+        context = claim_terms(label[:threshold.start()] + " " + label[threshold.end():])
+        related = ""
+        for line in lines:
+            clauses = (clause for event in re.split(r"\s+(?:and|then|while)\s+", line, flags=re.I)
+                       for clause in evidence_clauses(event))
+            for clause in clauses:
+                if not context <= claim_terms(clause):
+                    continue
+                for match in pattern.finditer(clause):
+                    if int(match[1].replace(",", "")) >= minimum and not UPPER_BOUND.search(clause[:match.start()]):
+                        return line, ""
+                    related = related or line
+        return "", related
     if re.fullmatch(r"multi[- ]state payroll", label):
         return find(r"\bmulti[- ]state\b", r"\bpayroll\b"), find(r"\bpayroll\b", r"\b(?:one|single) state\b")
 
@@ -446,6 +451,10 @@ def match_jd(jd, baseline, facts, embed):
     result = []
     for (label, alternatives, preferred), nearby in zip(rows, neighbors):
         direct, related = qualification_evidence(label, resume_lines + facts)
+        if MINIMUM_REQUIREMENT.search(label):
+            result.append({"requirement": label, "status": "Supported" if direct else "Partial" if related else "Evidence missing",
+                           "evidence": direct or related, "preferred": preferred, "alternatives": alternatives})
+            continue
         direct = direct or action_evidence(label, action_lines, context)
         expression = skill_expression(" or ".join(alternatives))
         terms = skill_terms(expression)
@@ -481,9 +490,10 @@ SELECTION_QUESTION = re.compile(
     r"\b(?:which|what) (?:(?:single|one) )?(?:achievement|accomplishment|contribution|example|bullet) "
     r"(?:would|will|might|could|should) (?:impress|stand out to|matter to|i (?:lead with|highlight))\b", re.I,
 )
+FIT_QUESTION = re.compile(r"\b(?:fit for (?:this|the) (?:job|role)|do I qualify)\b", re.I)
 
 
-def match_reply(rows, highlight=False, selection=False):
+def match_reply(rows, highlight=False, selection=False, fit=False):
     required = [row for row in rows if not row["preferred"]]
     if not required:
         return "I found preferred qualifications. Paste the required qualifications so I can calculate a match score."
@@ -491,7 +501,12 @@ def match_reply(rows, highlight=False, selection=False):
     supported = next((row for row in required if row["status"] == "Supported"), None)
     partial = next((row for row in required if row["status"] == "Partial"), None)
     missing = next((row for row in required if row["status"] == "Evidence missing"), None)
-    if selection:
+    summary = ""
+    if fit:
+        count = sum(row["status"] == "Supported" for row in required)
+        label = "qualification" if len(required) == 1 else "qualifications"
+        summary = f"The resume supports {count} of {len(required)} required {label}. "
+    if selection or fit:
         candidates = [(row, line) for row in required if row["status"] in {"Supported", "Partial"}
                       for line in row["evidence"].splitlines() if line.strip()]
         if candidates:
@@ -510,7 +525,7 @@ def match_reply(rows, highlight=False, selection=False):
             if gap_row := missing or partial:
                 gap = " ".join(gap_row["requirement"].split()[:12]).rstrip(".")
                 answer += f' Prepare to address “{gap}”.'
-            return answer
+            return summary + answer
     if supported:
         reply = f'Your resume shows evidence for “{supported["requirement"].rstrip(".")}”.'
     elif partial:
@@ -524,28 +539,37 @@ def match_reply(rows, highlight=False, selection=False):
     if highlight and (best := supported or partial) and best["evidence"]:
         line = BULLET.sub("", best["evidence"].splitlines()[0], count=1)
         return f'Lead with this line from your resume.\n“{line}”\n\n{reply}'
-    return reply
+    return summary + reply
 
 
 RESEARCH_VERB = (r"(?:^|[,.;!?]\s*|\b(?:please|and|then|you|to|me|some)\s+)research\b"
                  r"(?!\s+(?:assistant|associate|analyst|engineer|scientist|intern|role|position)\b)")
+ROLE_REFERENCE = re.compile(
+    r"(?:the|this|that|current|saved|a|an|my) (?:.+ )?(?:job(?: description| posting)?|jd|posting|role|position)", re.I,
+)
 
 
 def target_company(message):
     match = re.search(rf"(?:{RESEARCH_VERB}|\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite) (?:my|the) (?:resume|cv) for|"
                      r"\bapply(?:ing)? (?:to|at)|\bwant to work at)\s+[\"“]?"
-                      r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!(?:and|then|for|please|as|with)\b)[\w&'-]+){0,4})",
+                      r"([\w&'-]+(?:\.(?:ai|com|io))?(?:[ \t]+(?!(?:and|then|for|please|as|with)\b)[\w&'-]+){0,7})",
                       message, re.I)
     if not match or match[1].casefold() in {"the company", "company", "a company", "this company", "any company"}:
         return ""
-    return company_reply(match[1])
+    name = match[1]
+    role_at = re.split(r"\s+at\s+", name, maxsplit=1, flags=re.I)
+    if len(role_at) == 2 and ROLE_REFERENCE.fullmatch(role_at[0]):
+        name = role_at[1]
+    return company_reply(name)
 
 
 def company_reply(message):
     name = re.sub(r"^(?:it['’]s|the company is)\s+", "", message.strip(), flags=re.I).rstrip(".!").strip()
     if re.fullmatch(r"open\s*ai(?:\.com)?", name, re.I):
         return "OpenAI"
-    if re.fullmatch(r"(?:their|the|this|that) (?:hiring process|recruitment process|employer|team|company)", name, re.I):
+    if ROLE_REFERENCE.fullmatch(name) or re.fullmatch(
+        r"(?:(?:their|the|this|that) )?(?:hiring process|recruitment process|employer|team|company|job description|jd)", name, re.I,
+    ):
         return ""
     if (0 < len(name) <= 100 and re.fullmatch(r"[\w&.'’+-]+(?: [\w&.'’+-]+){0,5}", name)
             and not re.search(r"\b(?:resume|myself|summari[sz]e|match|research|rewrite|tailor|bullet|cancel|"
@@ -635,6 +659,23 @@ def resume_evidence(sections, topic, embed):
     return []
 
 
+def resume_evidence_reply(evidence, topic):
+    if not evidence:
+        return f"I don’t see evidence for “{topic}” in the saved resume. Name a project or section to check."
+    if evidence[0].get("related"):
+        return f"These saved resume lines may be related to “{topic}”."
+
+    term = normalized(topic)
+    alias = SKILL_ALIASES.get(term, term)
+    for item in evidence:
+        if section_kind(item["title"]) == "skills":
+            continue
+        for clause in evidence_clauses(item["text"]):
+            if evidence_strength(clause)[0] and (includes(clause, term) or includes(clause, alias)):
+                return f'From your saved resume: “{clause.strip()}”'
+    return f'Your resume lists “{topic}” but gives no specific example in the matching lines.'
+
+
 def choose_section(message, sections):
     for i, section in enumerate(sections):
         if includes(message, section["title"]):
@@ -684,7 +725,7 @@ def action_first(line):
     verb = {"reviewing": "Reviewed", "testing": "Tested", "building": "Built",
             "documenting": "Documented", "monitoring": "Monitored"}[action.casefold()]
     return Rewrite(after=f"{verb} {detail} to support {project}.",
-                   reason="Leads with the existing contribution, in line with the hiring guidance.")
+                   reason="Leads with the contribution already described in the resume.")
 
 
 LEAD_REQUEST = re.compile(
@@ -934,7 +975,7 @@ class ResumeCoach:
             return default, metrics
         if choice.intent == "research" and not re.search(r"\b(?:hire|hiring|employer|company|interviews?)\b", state["message"], re.I):
             return default, metrics
-        prompt = {"match": "Check job match", "highlight": "What should I highlight?",
+        prompt = {"match": "Assess my fit for this job", "highlight": "What should I highlight?",
                   "research": "Do company research"}.get(choice.intent)
         if not prompt:
             return default, metrics
@@ -967,7 +1008,8 @@ class ResumeCoach:
         message = state["message"]
         explicit_role = re.search(r"\bas an?\s+([\w -]{2,70})(?=[.!?]|$|\s+(?:at|with|and|for)\b)", message, re.I)
         roles = ("data scientist", "software engineer", "backend engineer", "machine learning engineer")
-        role = explicit_role[1].strip() if explicit_role else next((role for role in roles if includes(message, role)), "engineering")
+        role = (explicit_role[1].strip() if explicit_role else
+                next((role for role in roles if includes(message, role)), posting_title(state["jd"]) or "careers"))
         try:
             return self.search(state["company"], role)
         except (httpx.HTTPError, ValueError, KeyError):
@@ -1061,12 +1103,7 @@ class ResumeCoach:
             result.answer = previous["reason"]
         elif topic := resume_question_topic(message):
             result.evidence = resume_evidence(current, topic, self.embed)
-            if result.evidence and result.evidence[0].get("related"):
-                result.answer = f"These saved resume lines may be related to “{topic}”."
-            elif result.evidence:
-                result.answer = f"These saved resume lines mention “{topic}”."
-            else:
-                result.answer = f"I don’t see evidence for “{topic}” in the saved resume. Name a project or section to check."
+            result.answer = resume_evidence_reply(result.evidence, topic)
         elif re.fullmatch(r"(?:please )?(?:show (?:me )?(?:the )?(?:exact )?(?:resume )?evidence|"
                           r"what evidence do i have)[.!?]*", follow_up):
             result.answer = "Which skill or project should I look for in your resume?"
@@ -1088,7 +1125,8 @@ class ResumeCoach:
             result.clarification = "jd"
         elif matches and not wants_edit:
             result.answer += match_reply(matches, highlight=follow_up == "what should i highlight",
-                                         selection=bool(SELECTION_QUESTION.search(message)))
+                                         selection=bool(SELECTION_QUESTION.search(message)),
+                                         fit=bool(FIT_QUESTION.search(message)))
         elif not wants_edit:
             if not result.answer:
                 if summary or skill_question:
@@ -1194,7 +1232,8 @@ class ResumeCoach:
                             if evidence_edit:
                                 evidence_edit.reason = "Leads with the contribution that supports the job requirement."
                         elif sources and not matches:
-                            for index in targets:
+                            guidance = claim_terms(" ".join(item.get("text", "") for item in sources))
+                            for index in sorted(targets, key=lambda i: -len(guidance & claim_terms(lines[i]))):
                                 evidence_edit = action_first(lines[index])
                                 if evidence_edit:
                                     focus = index
