@@ -355,7 +355,7 @@ def semantic_neighbors(rows, evidence, embed):
 
 
 DENIAL = r"\b(?:no (?:prior )?experience|without (?:prior )?experience|never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b"
-NON_PRACTICE = (DENIAL + r"|\b(?:on (?:the |our )?roadmap|no (?:testing|project use)|without using|"
+NON_PRACTICE = (DENIAL + r"|\b(?:on (?:the |our )?roadmap|no (?:(?:[\w-]+\s+){0,3}testing|project use)|"
                 r"did not|not for|without (?:using|assigning)|(?:completed|attended|watched)\b[^.;]*(?:webinar|course|tutorial|workshop|demo))\b")
 THIRD_PARTY_SUBJECT = re.compile(
     r"^(?:(?:the|our|a)\s+)?(?:[\w-]+\s+){0,2}"
@@ -840,6 +840,11 @@ class ResumeCoach:
                     try:
                         statement = confirmed_statement(new_fact)
                         wording_edit = wording or requested_wording(lines[focus], message)
+                        opening = re.search(r"\bstart(?: [^.!?]{1,40})? with (\w+)\b", message, re.I)
+                        if opening and not wording_edit:
+                            action_edit = action_first(lines[focus])
+                            if action_edit and words(action_edit.after)[0] == opening[1].casefold():
+                                wording_edit = action_edit
                         skills = (data_science_skills(lines[focus], message)
                                   if "skills" in words(current[section]["title"]) and not new_fact else None)
                         adds_confirmation = bool(statement and not includes(lines[focus], statement))

@@ -374,6 +374,21 @@ def test_explicit_synonymous_verb_replacement_preserves_other_claims_without_mod
     assert turn.draft.after == "• Developed 12 models in Python.\n• Wrote deployment guides."
 
 
+def test_requested_action_first_rewrite_uses_the_original_contribution():
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("The requested action is already explicit in the source.")
+
+    sections = [{"title": "Experience", "text": "• Supported a FastAPI rollout by reviewing logs."}]
+    turn, metrics = ResumeCoach(model=unexpected_model).respond(
+        "Make the first experience bullet more concise. Start with Reviewed.",
+        "", "", None, sections, sections, {}, None, [],
+    )
+    assert metrics["model_calls"] == 0
+    assert turn.draft.after == "• Reviewed logs to support a FastAPI rollout."
+
+
 @pytest.mark.parametrize("source,proposal", [
     ("Read the dbt output; data engineers authored the models.", "Authored the dbt models."),
     ("Prepared totals; the accountant filed the returns.", "Filed the returns after preparing totals."),
@@ -407,6 +422,8 @@ def test_unverified_claim_cannot_reach_ai_preview(source, proposal):
      "Independently merging records in Koha", "Evidence missing"),
     ("Printed spine labels without assigning their Dewey numbers.", "Preparing spine labels", "Supported"),
     ("Used Axiell Collections in a workshop.", "Production use of Axiell Collections", "Partial"),
+    ("Completed simulated vibration testing during onboarding. No vibration testing was performed for commercial shipments.",
+     "Vibration testing for commercial shipments", "Partial"),
 ])
 def test_matching_respects_qualification_context(source, requirement, status):
     from agents import match_jd
