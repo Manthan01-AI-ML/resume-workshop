@@ -2,6 +2,8 @@
 
 Compare a PDF or Word resume with a job description, ask what supports the match, and review suggested edits before saving. The built-in sample takes you through the full workflow without uploading a personal resume.
 
+**Bonus feature · Express Learning.** The match screen pairs specific skill gaps with courses and practice tasks. An approved referral integration could earn affiliate revenue on eligible course purchases. [See how it works](#express-learning)
+
 ## Run locally
 
 You need Git, Python 3.12, Node.js 24, and Java 21. Start in the directory where you want the clone.
@@ -78,7 +80,7 @@ An **and** group requires evidence for each item. An **or** group needs one comp
 
 A match gap should give the candidate a next step. [`learning.py`](learning.py) pairs trainable gaps with relevant courses and practice tasks. For example, the Kubernetes suggestion includes a small deployment exercise. A certification can stay outstanding even when there is a course for another requirement.
 
-The link opens the provider listing. Eligible purchases through an approved referral integration could add a revenue stream while candidates build evidence for the role. [Coursera affiliate program](https://www.coursera.org/about/affiliates)
+Course links open the provider listing. [Coursera affiliate program](https://www.coursera.org/about/affiliates)
 
 ## Verify
 
