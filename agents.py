@@ -268,18 +268,28 @@ def hiring_text(content):
     return " ".join(plain.split())[:650]
 
 
-REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have",
-                     "required qualifications", "minimum qualifications"}
-PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "bonus"}
+REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have", "basic qualifications",
+                     "required qualifications", "minimum qualifications", "what we are looking for",
+                     "what we're looking for", "what you bring"}
+PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "good to have",
+                      "good to have (not required)", "bonus"}
+
+
+def qualification_heading(line):
+    return " ".join(line.strip().strip("#*: ").casefold().replace("’", "'").split())
+
+
+def has_qualification_heading(text):
+    return any(qualification_heading(line) in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in text.splitlines())
 
 
 def qualification_lines(jd):
     lines = jd.splitlines()
     start = next((index for index, line in enumerate(lines)
-                  if line.strip().casefold().rstrip(":") in REQUIRED_HEADINGS), None)
+                  if qualification_heading(line) in REQUIRED_HEADINGS), None)
     if start is None:
         bullets = [index for index, line in enumerate(lines) if BULLET.match(line)]
-        headings = any(line.strip().casefold().rstrip(":") in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in lines)
+        headings = any(qualification_heading(line) in PREFERRED_HEADINGS for line in lines)
         if len(bullets) >= 2 and not headings:
             for index, end in zip(bullets, bullets[1:] + [len(lines)]):
                 line = lines[index]
@@ -298,7 +308,7 @@ def qualification_lines(jd):
         line = " ".join(raw.split())
         if not line:
             continue
-        heading = line.casefold().rstrip(":")
+        heading = qualification_heading(line)
         if heading in {"tech stack", "how to apply", "benefits", "submission requirements"} or heading.startswith("why "):
             break
         if heading in REQUIRED_HEADINGS | PREFERRED_HEADINGS:
@@ -331,7 +341,7 @@ def requirements(jd):
         line = BULLET.sub("", line.strip(), count=1)
         if not line:
             continue
-        head = line.casefold().rstrip(":")
+        head = qualification_heading(line)
         if head in REQUIRED_HEADINGS:
             preferred = False
             continue
@@ -560,6 +570,30 @@ def evidence_coverage(rows):
     return round(100 * sum(scores[item["status"]] for item in required) / len(required)) if required else None
 
 
+def match_reply(rows, highlight=False):
+    required = [row for row in rows if not row["preferred"]]
+    if not required:
+        return "I found preferred qualifications. Paste the required qualifications so I can calculate a match score."
+
+    supported = next((row for row in required if row["status"] == "Supported"), None)
+    partial = next((row for row in required if row["status"] == "Partial"), None)
+    missing = next((row for row in required if row["status"] == "Evidence missing"), None)
+    if supported:
+        reply = f'Your resume shows evidence for “{supported["requirement"].rstrip(".")}”.'
+    elif partial:
+        reply = f'I found related experience for “{partial["requirement"].rstrip(".")}”.'
+    else:
+        reply = "I couldn’t verify the required qualifications from your resume."
+    if missing:
+        reply += f' I don’t see evidence for “{missing["requirement"].rstrip(".")}” in your resume.'
+    elif partial and supported:
+        reply += f' I found only partial evidence for “{partial["requirement"].rstrip(".")}”.'
+    if highlight and (best := supported or partial) and best["evidence"]:
+        line = BULLET.sub("", best["evidence"].splitlines()[0], count=1)
+        return f'Lead with this line from your resume.\n“{line}”\n\n{reply}'
+    return reply
+
+
 def target_company(message):
     match = re.search(r"\b(?:research|(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite) (?:my|the) (?:resume|cv) for|"
                       r"apply(?:ing)? (?:to|at)|want to work at)\s+[\"“]?"
@@ -699,6 +733,28 @@ def claim_signature(line):
     return " ".join(text.split())
 
 
+def shorten_bullets(text):
+    phrases = ((" in order to ", " to "), (" with the help of ", " using "),
+               (" over the course of ", " over "), (" on a daily basis", " daily"),
+               (" while achieving ", ", achieving "), (" through automated ", " via automated "))
+    lines = text.splitlines()
+    originals = {}
+    for index, line in enumerate(lines):
+        if not BULLET.match(line):
+            continue
+        shorter = line
+        for before, after in phrases:
+            shorter = shorter.replace(before, after)
+        if shorter != line:
+            originals[index] = line
+            lines[index] = shorter
+    if originals:
+        draft = Draft("\n".join(lines), "Tightened phrasing while keeping the details in the original bullets.",
+                      "\n".join(originals.values()))
+        return draft, len(originals), next(iter(originals))
+    return None
+
+
 class ResumeCoach:
     def __init__(self, model=generate, embed=embed_texts, search=search_company):
         self.model = model
@@ -726,7 +782,8 @@ class ResumeCoach:
     @staticmethod
     def route(state):
         message, company = state["message"], state["company"]
-        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing)\b", message, re.I))
+        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing|"
+                                     r"what should I highlight)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
         company_edit = bool(re.search(r"\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite)\b", message, re.I))
         named_company = bool(target_company(message))
@@ -770,13 +827,14 @@ class ResumeCoach:
         result = Turn(error, agents, sources, matches, score)
         follow_up = message.casefold().rstrip(".!?").strip()
         refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
+        concise_experience = re.fullmatch(r"(?:please )?(?:make (?:my |the )?experience bullets (?:more concise|shorter)|"
+                                         r"(?:shorten|condense) (?:my |the )?experience bullets)", follow_up)
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
             r"replace|in place of|state that|make .{1,80} (?:more|shorter|clearer|simpler|positive))\b", message, re.I))
         if re.search(r"\b(?:(?:don['’]t|do not|without) (?:edit\w*|chang\w*|rewrit\w*|apply\w*)|research only)\b", message, re.I):
             wants_edit = False
-        analysis_only = bool(re.search(r"\b(how well|score|gaps|what(?:'s| is) missing|assess|analyse|analyze|research only)\b", message, re.I))
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
         if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
@@ -797,17 +855,25 @@ class ResumeCoach:
         elif wants_match and not jd and not sources:
             result.answer = "Paste the job description to compare this resume with the role."
             result.clarification = "jd"
-        elif analysis_only and not wants_edit and (matches or sources):
-            result.answer += "Review the evidence and gaps below."
+        elif matches and not wants_edit:
+            result.answer += match_reply(matches, highlight=follow_up == "what should i highlight")
         elif not wants_edit:
             if not result.answer:
                 if summary:
                     result.answer = resume_summary(current)
                 elif sources:
                     result.answer = f"Here is the hiring information I found for {company}."
+                elif wants_match:
+                    result.answer = "I couldn’t identify requirements to compare. Paste the qualifications from the posting."
                 else:
-                    result.answer = ("Review the evidence below." if matches else
-                                     "Ask for a resume summary, job match, company research, or a specific resume edit.")
+                    result.answer = "Ask for a resume summary, job match, company research, or a specific resume edit."
+        elif (concise_experience and not new_fact and (experience := choose_section("experience", current)) is not None
+              and section in (None, experience) and (shortened := shorten_bullets(current[experience]["text"]))):
+            agents.append("Section Enhancement")
+            result.section = experience
+            result.draft, count, result.focus = shortened
+            unit = "bullet" if count == 1 else "bullets"
+            result.answer += f"I shortened {count} {unit} in Experience. Review the wording before applying it."
         else:
             if section is None:
                 section = choose_section(message, current)
@@ -926,6 +992,8 @@ class ResumeCoach:
                                 result.answer += "Review the proposed update before applying it."
                             else:
                                 result.answer += "The current wording already covers the evidence I found."
+                        elif concise_experience:
+                            result.answer += "I couldn’t shorten this safely with the details intact. Name a bullet you’d like to focus on."
                         else:
                             result.answer += "I could not ground that edit. Confirm the specific claim you want to add or ask for a wording-only change."
                     except (OpenAIError, OutputParserException, ValueError, httpx.HTTPError):

@@ -610,7 +610,7 @@ def test_chat_resumes_jd_and_section_clarifications_then_reviews():
     for message, expected in [
         ("check job match", "Paste the job description"),
         ("Required Qualifications\r\n- FastAPI\r\n- Kubernetes", "50% JD evidence coverage"),
-        ("what are the gaps?", "Review the evidence and gaps below."),
+        ("what are the gaps?", "I don’t see evidence for “Kubernetes” in your resume."),
         ("shorten it", "Which section should I edit?"),
         ("experience", "Review the proposed update"),
         ("why?", "Keeps the contribution and makes it shorter."),
@@ -711,6 +711,74 @@ def test_standalone_jd_paste_is_analysis_only(paste):
     assert client.post(f"{path}/chat", data={"message": paste}).status_code == 303
     page = client.get(path).text
     assert "50% JD evidence coverage" in page and "Review proposal" not in page
+
+
+@pytest.mark.parametrize(("required", "preferred"), [
+    ("What We Are Looking For", "Good To Have (not Required)"),
+    ("## What we’re looking for:", "**Nice to have**"),
+])
+def test_plain_posting_matches_required_skills_and_answers_in_chat(required, preferred):
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("A job posting should not trigger a rewrite.")
+
+    coach = ResumeCoach(model=unexpected_model, embed=None)
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    posting = (
+        "We are hiring a Software Engineer to own a real-time voice platform.\n\n"
+        "What You Will Do\n\nUpdate the experience for customers using our audio pipeline.\n\n"
+        f"{required}\n\nFastAPI\nKubernetes\n\n{preferred}\n\nWebRTC\n\n"
+        "Why join our team\n\nOur engineers ship rapidly."
+    )
+    assert client.post(f"{path}/chat", data={"message": posting, "jd": ""}).status_code == 303
+    page = client.get(path).text
+    assert "50% JD evidence coverage" in page
+    assert "Your resume shows evidence for “FastAPI”." in page
+    assert "I don’t see evidence for “Kubernetes” in your resume." in page
+    assert "WebRTC (preferred)" in page
+    assert "Review proposal" not in page and "Version 2" not in page
+    assert client.post(f"{path}/chat", data={"message": "What should I highlight?"}).status_code == 303
+    assert "Lead with this line from your resume" in client.get(path).text
+
+
+def test_instruction_above_plain_posting_can_request_an_edit():
+    from agents import ResumeCoach
+
+    def model(schema, task, **data):
+        assert data["request"] == "Rewrite the first Experience bullet to match this role."
+        assert data["matches"] == ["FastAPI"]
+        return schema(after="Helped roll out FastAPI.", reason="Makes the contribution concise.")
+
+    coach = ResumeCoach(model=model, embed=None)
+    client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=coach), follow_redirects=False)
+    path = upload(client)
+    message = ("Rewrite the first Experience bullet to match this role.\n\nWe are hiring a Backend Engineer.\n\n"
+               "What We Are Looking For\nFastAPI\nKubernetes")
+    assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
+    page = client.get(path).text
+    assert "50% JD evidence coverage" in page and "Review proposal" in page
+
+
+def test_concise_experience_button_can_safely_preview_multiple_bullets():
+    from agents import ResumeCoach
+
+    def unexpected_model(*args, **kwargs):
+        pytest.fail("Known wording changes should not require a rewrite model.")
+
+    before = ("Northwind | Backend Engineer\n"
+              "- Reduced search time by 40% while achieving 94% matching accuracy using FastAPI.\n"
+              "- Built an audit report over the course of 6 weeks using Python.\n"
+              "- Supported the database migration.")
+    sections = [{"title": "Experience", "text": before}]
+    result, metrics = ResumeCoach(model=unexpected_model).respond(
+        "Make my Experience bullets more concise.", "", "", None, sections, sections, {}, None, [],
+    )
+    assert result.draft.after == before.replace(" while achieving", ", achieving").replace("over the course of", "over")
+    assert "I shortened 2 bullets" in result.answer
+    assert "94% matching accuracy" in result.draft.source and "6 weeks" in result.draft.source
+    assert metrics["model_calls"] == 0
 
 
 def test_word_native_bullets_do_not_turn_the_employer_into_a_bullet():

@@ -14,7 +14,8 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import ResumeCoach, choose_section, company_reply, evidence_coverage, target_company
+from agents import (ResumeCoach, choose_section, company_reply, evidence_coverage, has_qualification_heading,
+                    target_company)
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
 from resume_structure import structure_section
@@ -230,16 +231,20 @@ def create_app(db=None, coach=None):
         pending_request = last.get("clarification_request") or last.get("company_request")
         request_text = message
         pasted = re.split(r"(?:^|\n)[ \t]*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
-        starts_with_request = re.match(r"(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel)\b", message, re.I)
-        has_jd_heading = re.search(r"(?im)^\s*(?:required|minimum|preferred) qualifications\s*:?\s*$", message)
+        opening, _, body = message.partition("\n")
+        starts_with_request = re.match(r"(?:please\s+)?(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel|"
+                                       r"(?:update|improve|tailor|optimi[sz]e) (?:my|the))\b", opening, re.I)
+        match_request = (pending_request if pending == "jd" else None) or "Match this job description"
         pasted_jd = False
         if len(pasted) == 2 and pasted[1].strip():
-            request_text = pasted[0].strip() or (pending_request if pending == "jd" else "Match this job description")
+            request_text = pasted[0].strip() or match_request
             jd = pasted[1]
             pasted_jd = True
-        elif "\n" in message and not starts_with_request and (pending == "jd" or has_jd_heading):
-            request_text = pending_request if pending == "jd" else "Match this job description"
-            jd = message
+        elif body and has_qualification_heading(body):
+            request_text, jd = (opening.strip(), body) if starts_with_request else (match_request, message)
+            pasted_jd = True
+        elif body and not starts_with_request and (pending == "jd" or has_qualification_heading(opening)):
+            request_text, jd = match_request, message
             pasted_jd = True
         elif pending == "jd" and jd and re.fullmatch(r"(?:here (?:it is|you go)|use this|this one|here's the jd)[.!]?", message, re.I):
             request_text = pending_request
