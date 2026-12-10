@@ -8,6 +8,12 @@ Compare a PDF or Word resume with a job description, ask what supports the match
 
 The match screen pairs specific skill gaps with courses and practice tasks. **This is my strongest revenue idea for Resume Workshop.** An approved affiliate integration could earn a commission on eligible course purchases. [See how it works](#express-learning)
 
+**Try it after [starting locally](#run-locally)**
+
+1. Choose **Try sample resume** and click **Compare resume** with the prefilled job description.
+2. The popup opens before chat. Check for **67% current coverage**, a **Kubernetes** gap, and **100% potential coverage** if you can show evidence of that skill.
+3. Open **Practice task** to see the deployment exercise, or choose **View course on Coursera** to see the course listing.
+
 ## Run locally
 
 You need Git, Python 3.12, Node.js 24, and Java 21. Start in the directory where you want the clone.
