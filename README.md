@@ -44,6 +44,14 @@ Each app process has one PDF reader thread. It handles the full PDF lifecycle an
 
 Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 
+## Bonus · Express learning
+
+Check the sample resume's job match to open course recommendations for its Kubernetes gap. Try a different JD with SQL, GA4, SEO, project management, or Figma to see the recommendations adapt. The panel shows current JD evidence coverage and the projected score if the displayed gaps gained supporting evidence. Each course comes with a practice task.
+
+[learning.py](learning.py) maps required, missing skills to a curated catalogue. It uses the current match and leaves experience minimums and named qualifications in the evidence report. Enrollment figures are rounded from provider listings where shown. Course pricing and enrollment details are on Coursera.
+
+**Business opportunity** · An approved [Coursera affiliate integration](https://www.coursera.org/about/affiliates) could earn commission on eligible purchases, with a clear disclosure next to each participating link. The demo uses direct course links. Relevance to the JD determines recommendations.
+
 ## Follow one edit through the code
 
 1. `parsing.py` imports the resume into sections. It detects simple two-column layouts and uses local OCR for scanned pages, significant image regions and sparse pages with outlined text. The receipt reports where OCR contributed text.

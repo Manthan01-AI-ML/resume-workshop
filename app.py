@@ -14,7 +14,8 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import ResumeCoach, choose_section, company_reply, target_company
+from agents import ResumeCoach, choose_section, company_reply, evidence_coverage, target_company
+from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
 from resume_structure import structure_section
 from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn
@@ -175,11 +176,23 @@ def create_app(db=None, coach=None):
             changes = [(item["title"], previous["text"], item["text"], section_diff(previous["text"], item["text"]))
                        for previous, item in zip(older, sections) if previous["text"] != item["text"]]
         turns = recent_turns(resume)
+        latest_match = next((turn for turn in turns if turn.get("matches") or turn.get("confirmed")), {})
+        courses, projected_score = [], None
+        if (selected == current and latest_match.get("base") == current
+                and latest_match.get("job_revision") == state.get("job_revision", 0)):
+            rows = latest_match.get("matches", [])
+            courses = suggest_courses(rows)
+            gaps = {requirement for requirement, _ in courses}
+            if gaps:
+                projected_score = evidence_coverage(
+                    {**row, "status": "Supported"} if row["requirement"] in gaps else row for row in rows
+                )
         import_notice = state.get("import_details") if selected == current == 1 and compare is None and not turns else None
         return render(request, resume_id=resume.id, filename=state["filename"], import_notice=import_notice,
                       current=current, version=selected, sections=sections, section_views=[structure_section(section) for section in sections],
                       changes=changes, compare=compare,
-                      job=state, turns=reversed(turns))
+                      job=state, turns=reversed(turns), courses=courses,
+                      learning_score=latest_match.get("score"), projected_score=projected_score)
 
     @app.post("/resumes/{resume_id}/preview")
     def preview(access=Depends(workspace), base: int = Form(), section: int = Form(), text: str = Form()):
@@ -322,7 +335,8 @@ def create_app(db=None, coach=None):
                     "confirmed_facts": section_facts.get(selected, [])[:8], "focus": result.focus,
                 }
         save_turn(db.transaction(), resume, initial, changes, data, proposal)
-        return RedirectResponse(f"/resumes/{resume.id}#conversation", status_code=303)
+        anchor = "express-learning" if not data.get("proposal") and suggest_courses(result.matches) else "conversation"
+        return RedirectResponse(f"/resumes/{resume.id}#{anchor}", status_code=303)
 
     @app.get("/resumes/{resume_id}/proposals/{proposal_id}")
     def proposal(request: Request, proposal_id: UUID, access=Depends(workspace)):

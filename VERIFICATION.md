@@ -21,3 +21,9 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 | A preview can become stale when the resume or JD changes. | Check the active resume version and job revision before Apply. Retrying the same proposal returns the existing save. |
 
 Match scores measure evidence against a specific JD. OCR quality varies with the source. The results cover the tested inputs and local workflows. Production traffic and multilingual OCR accuracy were outside this run.
+
+## Express learning
+
+The latest match opens Express learning when a required gap has a relevant course. A seven-workspace Chrome run covered engineering, marketing, analytics, operations, finance, design, and support. It also checked marketing at 390 px, reload, and a JD switch that cleared the earlier suggestions.
+
+Automated tests cover supported alternatives, preferred skills, experience minimums, named qualifications, unknown skills, stale matches, and projected scores. Projection uses the same evidence rubric as the match and counts only displayed practice gaps. The catalogue uses direct course links and labels provider enrollment counts.

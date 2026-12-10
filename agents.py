@@ -541,10 +541,13 @@ def match_jd(jd, baseline, facts, embed):
                        "Partial" if evidence_text or related or nearest else "Evidence missing",
                        "evidence": direct or evidence_text or related or nearest,
                        "preferred": preferred, "alternatives": alternatives})
+    return result, evidence_coverage(result)
+
+
+def evidence_coverage(rows):
     scores = {"Supported": 1, "Partial": .5, "Evidence missing": 0}
-    required = [item for item in result if not item["preferred"]]
-    score = round(100 * sum(scores[item["status"]] for item in required) / len(required)) if required else None
-    return result, score
+    required = [item for item in rows if not item["preferred"]]
+    return round(100 * sum(scores[item["status"]] for item in required) / len(required)) if required else None
 
 
 def target_company(message):
