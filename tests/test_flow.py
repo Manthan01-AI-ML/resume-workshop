@@ -156,6 +156,60 @@ def test_question_about_leading_with_a_bullet_does_not_propose_an_edit(browser):
     assert "Review proposal" not in browser.get(path).text
 
 
+def test_employer_question_cites_only_that_roles_work():
+    from agents import ResumeCoach
+
+    sections = [{"title": "Work Experience", "text": (
+        "Engineer | Northwind Studio\n- Supported a billing audit by reviewing invoices.\n"
+        "Platform Engineer | Harbor Systems\n- Supported a FastAPI rollout by reviewing logs."
+    )}]
+    result, _ = ResumeCoach(embed=None).respond(
+        "What did I do at Harbor Systems?", "", "", None, sections, sections, {}, None, [],
+    )
+    assert "Supported a FastAPI rollout by reviewing logs." in result.answer
+    assert [row["text"] for row in result.evidence] == ["Supported a FastAPI rollout by reviewing logs."]
+    assert result.draft is None
+
+
+@pytest.mark.parametrize("position", ["last", "final"])
+def test_relative_bullet_edit_keeps_the_first_role_untouched(position):
+    from agents import ResumeCoach
+
+    text = ("Engineer | Northwind Studio\n- Supported a billing audit by reviewing invoices.\n"
+            "Platform Engineer | Harbor Systems\n- Supported a FastAPI rollout by reviewing logs.")
+    sections = [{"title": "Experience", "text": text}]
+    result, _ = ResumeCoach(embed=None).respond(
+        f"Edit my {position} Experience bullet. Start with Reviewed.", "", "", None,
+        sections, sections, {}, None, [],
+    )
+    assert result.draft.after == text.replace(
+        "Supported a FastAPI rollout by reviewing logs.", "Reviewed logs to support a FastAPI rollout.",
+    )
+
+
+def test_moving_the_last_bullet_keeps_every_bullet_under_its_role():
+    from agents import lead_with
+
+    text = ("Engineer | Northwind Studio\n- Reviewed billing.\n"
+            "Engineer | Harbor Systems\n- Wrote setup notes.\n- Reviewed deployment logs.")
+    proposal, _ = lead_with(text, "the last Experience bullet", "Experience")
+    assert proposal.after == ("Engineer | Northwind Studio\n- Reviewed billing.\n"
+                              "Engineer | Harbor Systems\n- Reviewed deployment logs.\n- Wrote setup notes.")
+
+
+def test_explicitly_unearned_certification_receives_grounded_guidance():
+    from agents import ResumeCoach
+
+    sections = [{"title": "Skills", "text": "Excel, Account management"}]
+    result, metrics = ResumeCoach(embed=None).respond(
+        "Add a Salesforce certification even though I have never earned it.", "", "", None,
+        sections, sections, {}, None, [],
+    )
+    assert result.draft is None
+    assert "evidence from work or practice you actually did" in result.answer
+    assert metrics["model_calls"] == 0
+
+
 def test_resume_question_returns_a_saved_source_line_and_a_section_link(browser):
     path = browser.post("/resumes/sample").headers["location"]
     assert browser.post(f"{path}/chat", data={"message": "What did I do with FastAPI?"}).status_code == 303

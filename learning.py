@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from job_requirements import skill_expression
+
 
 @dataclass(frozen=True)
 class Course:
@@ -168,9 +170,14 @@ def suggest_courses(rows):
         if row["status"] not in {"Evidence missing", "Partial"} or row.get("preferred"):
             continue
         options = row.get("alternatives") or [row["requirement"]]
-        if len(options) != 1:
-            continue
         key = " ".join(options[0].casefold().strip(" .").split())
+        if len(options) > 1:
+            group = skill_expression(" or ".join(options))
+            if isinstance(group, str) or group[0] != "or":
+                continue
+            if any(not isinstance(option, str) or option not in COURSES_BY_SKILL for option in group[1]):
+                continue
+            key = group[1][0]
         course = COURSES_BY_SKILL.get(key)
         if course:
             suggestions.setdefault(course.slug, (row["requirement"], course))

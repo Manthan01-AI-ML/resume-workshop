@@ -21,7 +21,7 @@ from qdrant_client import QdrantClient, models
 from job_requirements import (SKILL_ALIASES, includes, normalized, posting_title, requirements, skill_evidence,
                               skill_expression, skill_terms, words)
 from parsing import BULLET
-from resume_structure import confirmed_statement, section_kind
+from resume_structure import confirmed_statement, section_kind, structure_section
 
 
 class Rewrite(BaseModel):
@@ -678,6 +678,24 @@ def resume_evidence_reply(evidence, topic):
     return f'Your resume lists “{topic}” but gives no specific example in the matching lines.'
 
 
+def employer_evidence(sections, employer):
+    evidence = []
+    name = normalized(employer)
+    for index, section in enumerate(sections):
+        if section_kind(section["title"]) != "experience":
+            continue
+        for entry in structure_section(section)["entries"]:
+            if normalized(entry["organization"]) != name:
+                continue
+            for line in entry["lines"]:
+                if line.strip() and not DOCUMENT_DIRECTIVE.search(line):
+                    evidence.append({"section": index, "title": section["title"],
+                                     "text": BULLET.sub("", line).strip()[:700]})
+                if len(evidence) == 3:
+                    return evidence
+    return evidence
+
+
 def choose_section(message, sections):
     for i, section in enumerate(sections):
         if includes(message, section["title"]):
@@ -693,13 +711,15 @@ def requested_bullet(message, section):
     names = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
     ordinals = "|".join(names)
     label = re.escape(section)
-    match = re.search(rf"\b({ordinals}|opening|\d+)(?:st|nd|rd|th)?\s+(?:(?:{label}|experience|skills|projects)\s+)?(?:bullet|line)\b",
+    match = re.search(rf"\b({ordinals}|opening|last|final|\d+)(?:st|nd|rd|th)?\s+(?:(?:{label}|experience|skills|projects)\s+)?(?:bullet|line)\b",
                       message, re.I)
     if not match:
         match = re.search(r"\bbullet\s*#?\s*(\d+)\b", message, re.I)
     if not match:
         return None
     value = match[1].casefold()
+    if value in {"last", "final"}:
+        return -1
     if value == "opening":
         return 1
     if value in names:
@@ -746,7 +766,9 @@ def lead_with(text, target, title):
     lines = text.splitlines()
     bullets = [i for i, line in enumerate(lines) if BULLET.match(line)]
     number = requested_bullet(target, title)
-    if number is not None:
+    if number == -1:
+        choices = bullets[-1:]
+    elif number is not None:
         choices = bullets[number - 1:number] if number > 0 else []
     else:
         query = bullet_topic_terms(target)
@@ -1091,8 +1113,8 @@ class ResumeCoach:
                           and re.search(r"\b(?:have i|do i have|did i use|my resume)\b", follow_up))
         course_question = re.search(r"\b(?:course|training|certificate)\b.{0,90}\bas (?:work|professional) experience\b", follow_up)
         unsupported_claim = (re.search(r"\b(?:add|claim|say|state)\b", follow_up) and
-                             re.search(r"\b(?:although|even though) i (?:haven['’]t|have not|never|didn['’]t|did not) "
-                                       r"(?:used?|work(?:ed)?|built|build|done|do)\b", follow_up))
+                             re.search(r"\b(?:although|even though) i (?:haven['’]t|have not|have never|never|didn['’]t|did not) "
+                                       r"(?:used?|work(?:ed)?|built|build|done|do|earn(?:ed)?|complet(?:e|ed)|held|hold)\b", follow_up))
         if DOCUMENT_DIRECTIVE.search(message):
             result.answer = "I can show evidence from your resume, compare it with a job posting, or review a wording change."
         elif CLEAR_TARGET.fullmatch(follow_up):
@@ -1108,8 +1130,13 @@ class ResumeCoach:
             result.review = True
             result.answer = previous["reason"]
         elif topic := resume_question_topic(message):
-            result.evidence = resume_evidence(current, topic, self.embed)
-            result.answer = resume_evidence_reply(result.evidence, topic)
+            if re.search(r"\bwhat (?:did i do|have i done) at\s", message, re.I):
+                result.evidence = employer_evidence(current, topic)
+                result.answer = (f'From your saved work at {topic}: “{result.evidence[0]["text"]}”' if result.evidence
+                                 else f'I don’t see a work example for “{topic}”. Check the employer name on your resume.')
+            else:
+                result.evidence = resume_evidence(current, topic, self.embed)
+                result.answer = resume_evidence_reply(result.evidence, topic)
         elif re.fullmatch(r"(?:please )?(?:show (?:me )?(?:the )?(?:exact )?(?:resume )?evidence|"
                           r"what evidence do i have)[.!?]*", follow_up):
             result.answer = "Which skill or project should I look for in your resume?"
@@ -1216,7 +1243,9 @@ class ResumeCoach:
                 number = requested_bullet(message, current[section]["title"])
                 topic = (opening["target"] if opening else None) or (named_bullet[1] if named_bullet else "")
                 topic_terms = bullet_topic_terms(topic)
-                if number is not None:
+                if number == -1:
+                    focus = targets[-1]
+                elif number is not None:
                     focus = targets[number - 1] if 1 <= number <= len(targets) else -1
                 elif topic_terms:
                     named_targets = [i for i in targets if topic_terms <= bullet_topic_terms(lines[i])]
@@ -1276,7 +1305,7 @@ class ResumeCoach:
                                 else:
                                     result.answer += f"The source does not support starting this bullet with “{requested_verb.capitalize()}”."
                                     if ACTION_VERBS[requested_verb] in {"spearheaded", "pioneered", "oversaw"}:
-                                        result.answer += "What did you lead, oversee, or originate?"
+                                        result.answer += " What did you lead, oversee, or originate?"
                                         result.needs_fact = True
                                 return result, metrics
                         skills = (data_science_skills(lines[focus], message)

@@ -350,7 +350,7 @@ def create_app(db=None, coach=None):
             bullet = requested_bullet(message, label)
             if bullet is not None and LEAD_REQUEST.search(pending_request or ""):
                 selected = named_section if named_section is not None else selected
-                request_text = f"Lead with bullet {bullet}"
+                request_text = "Lead with the last bullet" if bullet == -1 else f"Lead with bullet {bullet}"
             elif named_section is not None or (section and message.casefold().rstrip(".!") in {"this one", "this section", "yes"}):
                 selected = named_section if named_section is not None else selected
                 request_text = pending_request

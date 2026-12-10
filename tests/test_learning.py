@@ -96,6 +96,16 @@ def test_express_learning_switches_with_the_jd_and_survives_reload(sample):
     assert "Close skill gaps with Express learning" not in check_match(client, path, "Python")
 
 
+def test_express_learning_can_recommend_one_complete_skill_alternative(sample):
+    client, path = sample
+    page = check_match(client, path, "Required Qualifications\n- Python\n- SQL or Tableau")
+    assert "SQL or Tableau" in page and "SQL for Data Science" in page
+    assert 'data-current-score="50"' in page
+    assert 'data-projected-score="100"' in page
+    assert "Fundamentals of Visualization with Tableau" not in page
+    assert "Close skill gaps with Express learning" not in check_match(client, path, "Required Qualifications\n- SQL and Tableau")
+
+
 def test_applied_manual_corrections_refresh_coverage_and_courses(sample):
     client, path = sample
     assert "67%</strong> JD evidence coverage" in check_match(client, path)
