@@ -46,7 +46,7 @@ Share the GitHub repository for reviewers to clone and run locally with syntheti
 
 ## Bonus · Express learning
 
-Check the sample resume's job match to open course recommendations for its Kubernetes gap. Try a different JD with SQL, GA4, SEO, project management, or Figma to see the recommendations adapt. The panel shows current JD evidence coverage and the projected score if the displayed gaps gained supporting evidence. Each course comes with a practice task.
+Check the sample resume's job match to open the Kubernetes recommendation. Try a JD with GA4, Salesforce CRM, sales prospecting, or contract negotiation to see the recommendations adapt. The panel shows today's JD match and how it would change if the candidate demonstrates the listed skills. Each course comes with a practice task.
 
 [learning.py](learning.py) maps required, missing skills to a curated catalogue. It uses the current match and leaves experience minimums and named qualifications in the evidence report. Enrollment figures are rounded from provider listings where shown. Course pricing and enrollment details are on Coursera.
 

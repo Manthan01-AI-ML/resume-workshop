@@ -193,10 +193,8 @@
     .learning { scroll-margin-top: 1rem; padding: 1rem 1.25rem 1.2rem; border-top: 1px solid var(--line); background: var(--soft); }
     .learning h3 { margin: 0 0 .25rem; font-size: 1.1rem; }
     .learning p { margin: 0; }
-    .learning-scores { display: grid; grid-template-columns: 1fr 1.65fr; gap: .7rem; margin: .9rem 0 .45rem; }
-    .learning-scores dt { color: var(--muted); font-size: .84rem; }
-    .learning-scores dd { margin: 0; font-size: 1.55rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-    .learning-scores > :last-child dd { color: var(--accent-dark); }
+    .learning .learning-score { margin-top: .35rem; font-variant-numeric: tabular-nums; }
+    .learning-score strong + strong { color: var(--accent-dark); }
     .learning-list { list-style: none; padding: 0; margin: .85rem 0 0; }
     .learning-list li { padding-block: .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     .learning-list li:last-child { padding-bottom: 0; }
@@ -516,18 +514,13 @@
         {% if courses %}
         <section id="express-learning" class="learning" aria-labelledby="learning-heading" data-projected-score="{{ projected_score }}">
           <h3 id="learning-heading">Close skill gaps with Express learning</h3>
-          <p>Applying soon? Start with a required skill.</p>
-          <dl class="learning-scores">
-            <div><dt>Current JD match</dt><dd>{{ learning_score }}%</dd></div>
-            <div><dt>If you add supporting evidence</dt><dd>{{ projected_score }}%</dd></div>
-          </dl>
-          <p class="meta">Projected JD evidence coverage assumes new evidence for the gaps below.</p>
+          <p class="learning-score"><strong>{{ learning_score }}% JD match today</strong>. <strong>{{ projected_score }}%</strong> if you show these skills.</p>
           <ul class="learning-list">
             {% for requirement, course in courses %}
               <li>
                 <p><strong>{{ requirement }}</strong></p>
                 <p><a href="{{ course.url }}" target="_blank" rel="noopener noreferrer">{{ course.title }}</a></p>
-                <p class="meta">{{ course.provider }} on Coursera{% if course.enrollment %} · {{ course.enrollment }} learners enrolled, as reported by Coursera{% endif %}</p>
+                <p class="meta">{{ course.provider }}{% if course.enrollment %} · {{ course.enrollment }} learners enrolled, as reported by Coursera{% endif %}</p>
                 <p>{{ course.covers }}</p>
                 <p><strong>Practice task</strong> {{ course.practice }}</p>
               </li>

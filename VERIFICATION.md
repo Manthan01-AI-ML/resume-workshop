@@ -4,7 +4,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 
 | Check | Result |
 | --- | --- |
-| GitHub CI | 219 tests passed for the implementation commit. [CI run](https://github.com/Manthan01-AI-ML/resume-workshop/actions/runs/48502419154) |
+| Automated tests | 258 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
 | Resume extraction | 347 Chrome checks passed across 12 labeled PDF and DOCX uploads and the manual edit flow. Fixtures included two-column, mixed, scanned, and rotated PDFs. |
 | Import recovery | 18 of 18 browser cases passed, including locked, blank, corrupt, and oversized files. |
 | Real resume | Desktop and mobile showed three jobs, two qualifications, five skill groups, and three projects in the correct sections. |
@@ -24,6 +24,6 @@ Match scores measure evidence against a specific JD. OCR quality varies with the
 
 ## Express learning
 
-The latest match opens Express learning when a required gap has a relevant course. A seven-workspace Chrome run covered engineering, marketing, analytics, operations, finance, design, and support. It also checked marketing at 390 px, reload, and a JD switch that cleared the earlier suggestions.
+17 labeled Chrome scenarios passed across outbound and inbound sales, account management, revenue operations, marketing, engineering, analytics, finance, design, and operations. The cases used DOCX, text PDF, and scanned PDF. Checks covered the actual and projected scores, exact course links, the four-course limit, reload, JD switching, and layouts down to 320 px.
 
 Automated tests cover supported alternatives, preferred skills, experience minimums, named qualifications, unknown skills, stale matches, and projected scores. Projection uses the same evidence rubric as the match and counts only displayed practice gaps. The catalogue uses direct course links and labels provider enrollment counts.

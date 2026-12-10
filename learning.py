@@ -73,6 +73,36 @@ COURSE_CATALOGUE = {
         "Covers high-fidelity mockups, design systems, and interactive prototypes.",
         "Prototype three screens in Figma and document one usability improvement.", "340,000+",
     ),
+    ("salesforce", "salesforce crm", "salesforce lead management"): Course(
+        "Lead Management in Salesforce", "Salesforce and Pathstream", "lead-management-in-salesforce",
+        "Covers importing contacts, managing leads, and qualifying prospects in Salesforce.",
+        "In a practice org, add five sample leads and document how you qualified them.", "37,000+",
+    ),
+    ("hubspot", "hubspot crm", "hubspot lead management"): Course(
+        "Manage Leads with HubSpot", "Coursera", "manage-leads-hubspot",
+        "Covers lead data, lifecycle stages, and preparing a marketing-to-sales handoff.",
+        "Prepare a sample lead list with sources and lifecycle stages for a HubSpot import.",
+    ),
+    ("sales prospecting", "b2b prospecting", "lead generation"): Course(
+        "Mastering Digital Prospecting Foundations", "LearnQuest", "mastering-digital-prospecting-foundations",
+        "Covers buyer targeting and personalized outreach across digital channels.",
+        "Pick three sample accounts, explain why they fit, and draft an outreach sequence.",
+    ),
+    ("sales pipeline management", "pipeline management", "salesforce opportunity management"): Course(
+        "Opportunity Management in Salesforce", "Salesforce and Pathstream", "opportunity-management-in-salesforce",
+        "Covers opportunity stages, quotes, and moving deals through a sales pipeline.",
+        "Build a sample pipeline and explain what would move each deal to the next stage.", "19,000+",
+    ),
+    ("negotiation", "sales negotiation", "contract negotiation"): Course(
+        "Successful Negotiation: Essential Strategies and Skills", "University of Michigan", "negotiation-skills",
+        "Covers negotiation preparation, strategies, and practice exercises.",
+        "Role-play a renewal and write down your alternatives, concessions, and agreed terms.", "1,660,000+",
+    ),
+    ("account management", "sales account management"): Course(
+        "Account Management & Sales Force Design", "West Virginia University", "account-management",
+        "Covers buying teams, account planning, and how sales teams support customer accounts.",
+        "Create a one-page plan for a sample account with stakeholders and next steps.", "31,000+",
+    ),
 }
 COURSES_BY_SKILL = {skill: course for aliases, course in COURSE_CATALOGUE.items() for skill in aliases}
 

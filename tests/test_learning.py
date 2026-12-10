@@ -2,8 +2,9 @@ from fastapi.testclient import TestClient
 from google.cloud.firestore import Client
 import pytest
 
-from agents import ResumeCoach
+from agents import ResumeCoach, match_jd
 from app import create_app
+from learning import suggest_courses
 
 
 @pytest.fixture
@@ -32,6 +33,12 @@ def check_match(client, path, jd=None):
     ("Project management", "Foundations of Project Management"),
     ("Financial accounting", "Principles of Financial Accounting"),
     ("Figma", "Create High-Fidelity Designs and Prototypes in Figma"),
+    ("Hands-on experience using Salesforce CRM", "Lead Management in Salesforce"),
+    ("Working knowledge of HubSpot CRM", "Manage Leads with HubSpot"),
+    ("Familiar with B2B prospecting", "Mastering Digital Prospecting Foundations"),
+    ("Proficient in sales pipeline management", "Opportunity Management in Salesforce"),
+    ("Contract negotiation", "Successful Negotiation"),
+    ("Account management", "Account Management &amp; Sales Force Design"),
 ])
 def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     client, path = sample
@@ -40,7 +47,7 @@ def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     assert course in page and "https://www.coursera.org/learn/" in page
     assert "Practice task" in page
     assert 'data-projected-score="100"' in page
-    assert "If you add supporting evidence" in page
+    assert "50% JD match today</strong>. <strong>100%</strong> if you show these skills." in page
     assert "50% JD evidence coverage" in page
     assert "Version 1" in page
 
@@ -51,6 +58,10 @@ def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     "Required Qualifications\n- Certified Kubernetes Administrator (CKA)",
     "Required Qualifications\n- Python\n\nPreferred Qualifications\n- Kubernetes",
     "Required Qualifications\n- Garden planning",
+    "Required Qualifications\n- 3+ years of Salesforce CRM experience",
+    "Required Qualifications\n- Salesforce Administrator certification",
+    "Required Qualifications\n- Salesforce CRM and HubSpot CRM",
+    "Required Qualifications\n- Python\n\nPreferred Qualifications\n- Salesforce CRM",
 ])
 def test_express_learning_omits_non_trainable_or_unmatched_catalogue_rows(sample, jd):
     client, path = sample
@@ -100,3 +111,38 @@ def test_match_opens_the_learning_results_automatically(sample):
     result = client.get(path).text
     assert 'id="express-learning"' in result
     assert "20,000+ learners enrolled, as reported by Coursera" in result
+
+
+@pytest.mark.parametrize(("resume_skill", "requirement", "supported"), [
+    ("Salesforce", "Salesforce CRM", True),
+    ("Salesforce CRM", "Salesforce", True),
+    ("HubSpot", "HubSpot CRM", True),
+    ("Salesforce", "HubSpot CRM", False),
+    ("The manager configured Salesforce CRM", "Salesforce CRM", False),
+    ("Completed a Salesforce CRM course", "Salesforce CRM", False),
+    ("Excel", "Microsoft Excel", True),
+    ("Excel", "MS Excel", True),
+    ("GA4", "Google Analytics 4", True),
+    ("Google Analytics 4", "GA4", True),
+])
+def test_skill_evidence_prevents_irrelevant_training(resume_skill, requirement, supported):
+    rows, score = match_jd(requirement, [{"text": resume_skill}], [], None)
+    assert score == (100 if supported else 0)
+    assert bool(suggest_courses(rows)) is not supported
+
+
+def test_sales_projection_leaves_years_and_credentials_outstanding(sample):
+    client, path = sample
+    page = check_match(client, path, "Required Qualifications\n- Python\n- Salesforce CRM\n"
+                       "- 3+ years of B2B sales experience\n- Salesforce Administrator certification")
+    assert "25% JD evidence coverage" in page
+    assert 'data-projected-score="50"' in page
+    assert page.count("https://www.coursera.org/learn/") == 1
+    assert "Lead Management in Salesforce" in page
+
+
+def test_semantic_overlap_in_generic_experience_wording_does_not_raise_score():
+    baseline = [{"text": "Enterprise Account Executive with experience at Example Company."}]
+    rows, score = match_jd("3+ years of enterprise sales experience", baseline, [], lambda texts: [[1.0] for _ in texts])
+    assert rows[0]["status"] == "Evidence missing"
+    assert score == 0

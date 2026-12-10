@@ -318,6 +318,12 @@ def qualification_lines(jd):
         yield pending
 
 
+SKILL_PREFIX = re.compile(
+    r"^(?:(?:hands-on |practical )?experience (?:with|in|using)|proficien(?:cy|t) in|"
+    r"(?:working )?knowledge of|(?:basic )?familiarity with|familiar with)\s+", re.I,
+)
+
+
 def requirements(jd):
     rows = {}
     preferred = False
@@ -334,8 +340,7 @@ def requirements(jd):
             continue
         if line.endswith(":") or len(line) > 350:
             continue
-        option = re.sub(r"^(?:(?:hands-on |practical )?experience (?:with|in)|proficiency in|knowledge of|(?:basic )?familiarity with)\s+",
-                        "", line, flags=re.I)
+        option = SKILL_PREFIX.sub("", line)
         options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
         optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional)\b", line, re.I))
         key = tuple(sorted(normalized(option) for option in options))
@@ -364,7 +369,12 @@ THIRD_PARTY_SUBJECT = re.compile(
     r"chemist|librarian|operator)\s+(?:\w+ed|wrote|ran|built|led|made)\b",
     re.I,
 )
-SKILL_ALIASES = {"deque axe": "axe devtools", "axe devtools": "deque axe"}
+SKILL_ALIASES = {
+    "deque axe": "axe devtools", "axe devtools": "deque axe",
+    "salesforce crm": "salesforce", "hubspot crm": "hubspot",
+    "microsoft excel": "excel", "ms excel": "excel",
+    "google analytics 4": "ga4", "ga4": "google analytics 4",
+}
 
 
 def evidence_clauses(line):
@@ -526,7 +536,7 @@ def match_jd(jd, baseline, facts, embed):
                 for term in terms]
         supported = all(hits) if needs_all and hits else any(hits)
         evidence_text = "\n".join(dict.fromkeys(filter(None, hits))) if needs_all else next(filter(None, hits), "")
-        label_words = set(words(label))
+        label_words = set(words(label)) - MATCH_FILLER
         wanted_actions = claim_terms(label).intersection(ACTION_TERMS)
         nearest = next((line for line in nearby if any(
             len(label_words.intersection(words(clause))) >= 2 and
