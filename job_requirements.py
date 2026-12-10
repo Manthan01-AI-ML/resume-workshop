@@ -30,13 +30,14 @@ REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have", 
                      "what we're looking for", "what you bring"}
 PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "good to have",
                       "good to have (not required)", "bonus"}
+POSTING_FOOTERS = {"tech stack", "how to apply", "benefits", "perks", "submission requirements"}
 REQUIREMENT_PREFIX = re.compile(
     r"^(?:(?:you\s+)?(?:must (?:have|bring)|(?:will )?need(?: to have)?|should have)\s+|"
     r"(?:required|must-have|preferred|nice to have)\s*:\s*|"
     r"(?:we (?:require|expect))\s+)", re.I,
 )
-REQUIREMENT_SUFFIX = re.compile(r"\s+(?:(?:is|are)\s+)?(?:required|preferred|a plus)\.?$", re.I)
-REQUIRED_CUE = re.compile(r"^(?:(?:required|must-have)\s*:|(?:you\s+)?must\s+)|\s+required\.?$", re.I)
+REQUIREMENT_SUFFIX = re.compile(r"\s+(?:(?:is|are)\s+)?(?:not required|required|preferred|a plus)\.?$", re.I)
+REQUIRED_CUE = re.compile(r"^(?:(?:required|must-have)\s*:|(?:you\s+)?must\s+)|(?<!\bnot)\s+required\.?$", re.I)
 
 
 def explicit_requirement(line):
@@ -90,10 +91,13 @@ def qualification_lines(jd):
                 or any(REQUIRED_CUE.search(line) for line in explicit) or (explicit and context_lines)):
             optional = False
             for line in clauses:
-                if not line or qualification_heading(line) in {"how to apply", "benefits", "about us"}:
+                heading = qualification_heading(line)
+                if heading in POSTING_FOOTERS or heading.startswith("why join "):
+                    break
+                if not line or heading == "about us":
                     optional = False
                     continue
-                if qualification_heading(line) in PREFERRED_HEADINGS:
+                if heading in PREFERRED_HEADINGS:
                     optional = True
                     yield line
                 elif explicit_requirement(line) or BULLET.match(line) or optional:
@@ -108,7 +112,7 @@ def qualification_lines(jd):
         if not line:
             continue
         heading = qualification_heading(line)
-        if heading in {"tech stack", "how to apply", "benefits", "submission requirements"} or heading.startswith("why "):
+        if heading in POSTING_FOOTERS or heading.startswith("why "):
             break
         if heading in REQUIRED_HEADINGS | PREFERRED_HEADINGS:
             if pending:
@@ -135,8 +139,11 @@ SKILL_PREFIX = re.compile(
 
 
 def skill_expression(text):
-    text = re.sub(r"^either\s+(?=.*\bor\b)", "", text.strip(), flags=re.I)
-    operators = {"and": [], "or": []}
+    text = text.strip()
+    either = re.match(r"^either\s+(?=.*\bor\b)", text, re.I)
+    if either:
+        text = text[either.end():]
+    operators = {operator: [] for operator in (("or", "and") if either else ("and", "or"))}
     depth = 0
     first_close = None
     for token in re.finditer(r"\(|\)|(?<=\s)(?:and|or)(?=\s)", text, re.I):
@@ -149,7 +156,7 @@ def skill_expression(text):
                 first_close = token.end()
         elif depth == 0:
             operators[word].append(token.span())
-    # A bare alternative belongs to its nearest required group. Parentheses set the scope explicitly.
+    # Parentheses and "either" set scope. A bare alternative belongs to its nearest required group.
     for operator, cuts in operators.items():
         if cuts:
             parts = []
@@ -208,7 +215,7 @@ def requirements(jd):
         option = REQUIREMENT_PREFIX.sub("", REQUIREMENT_SUFFIX.sub("", line))
         option = SKILL_PREFIX.sub("", option)
         options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
-        optional = bool(re.search(r"\b(preferred|nice.to.have|optional|a plus)\b", line, re.I))
+        optional = bool(re.search(r"\b(preferred|nice.to.have|optional|not required|a plus)\b", line, re.I))
         optional = optional or (preferred and not REQUIRED_CUE.search(line))
         key = skill_key(skill_expression(option.strip(" .")))
         if key not in rows or (rows[key][2] and not optional):

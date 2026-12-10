@@ -161,14 +161,31 @@ def test_resume_question_retrieves_a_paraphrase_as_related_evidence():
     assert metrics["model_calls"] == 0
 
 
-def test_paraphrase_retrieval_preserves_the_named_tool():
+@pytest.mark.parametrize(("topic", "source"), [
+    ("Salesforce dashboards", "Built FastAPI dashboards for Grafana reporting exports."),
+    ("Freshdesk customer support", "Resolved customer support tickets using Zendesk."),
+    ("freshdesk customer support", "Resolved customer support tickets using Zendesk."),
+])
+def test_paraphrase_retrieval_preserves_the_named_tool(topic, source):
     from agents import ResumeCoach
 
-    sections = [{"title": "Experience", "text": "- Built FastAPI dashboards for Grafana reporting exports."}]
+    sections = [{"title": "Experience", "text": f"- {source}"}]
     result, _ = ResumeCoach(embed=lambda texts: [[1.0] for _ in texts]).respond(
-        "What evidence do I have for Salesforce dashboards?", "", "", None, sections, sections, {}, None, [],
+        f"What evidence do I have for {topic}?", "", "", None, sections, sections, {}, None, [],
     )
     assert not result.evidence and "I don’t see evidence" in result.answer
+
+
+def test_natural_customer_question_searches_the_resume():
+    from agents import ResumeCoach
+
+    source = "Resolved customer tickets using Zendesk."
+    sections = [{"title": "Experience", "text": f"- {source}"}]
+    result, _ = ResumeCoach(embed=lambda texts: [[1.0] for _ in texts]).respond(
+        "How have I helped customers resolve issues?", "", "Python", None, sections, sections, {}, None, [],
+    )
+    assert [item["text"] for item in result.evidence] == [source]
+    assert result.score is None
 
 
 def test_match_evidence_question_without_a_posting_asks_for_one():
@@ -1123,7 +1140,11 @@ def test_selection_question_has_a_short_evidence_based_answer(message):
     assert result.draft is None and metrics["model_calls"] == 0
 
 
-def test_selection_answer_prefers_the_relevant_accomplishment_over_the_first_skill():
+@pytest.mark.parametrize("message", [
+    "Why would they select me?",
+    "Which achievement would impress this hiring manager most?",
+])
+def test_selection_answer_prefers_the_relevant_accomplishment_over_the_first_skill(message):
     from agents import ResumeCoach
 
     achievement = "Built a FastAPI queue that cut response time by 40%."
@@ -1132,7 +1153,7 @@ def test_selection_answer_prefers_the_relevant_accomplishment_over_the_first_ski
         {"title": "Experience", "text": f"- Used FastAPI to check routes.\n- {achievement}"},
     ]
     result, _ = ResumeCoach(embed=None).respond(
-        "Why would they select me?", "", "Python\nFastAPI\nKubernetes", None, sections, sections, {}, None, [],
+        message, "", "Python\nFastAPI\nKubernetes", None, sections, sections, {}, None, [],
     )
     assert achievement.rstrip(".") in result.answer
     assert "Kubernetes" in result.answer and "Python, FastAPI, Zendesk" not in result.answer

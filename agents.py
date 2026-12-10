@@ -477,7 +477,9 @@ def evidence_coverage(rows):
 
 SELECTION_QUESTION = re.compile(
     r"\bwhy (?:(?:would|should|will) (?:they|you)|(?:they|you) (?:would|should|will)) "
-    r"(?:hire|select|shortlist|choose) me\b", re.I,
+    r"(?:hire|select|shortlist|choose) me\b|"
+    r"\b(?:which|what) (?:(?:single|one) )?(?:achievement|accomplishment|contribution|example|bullet) "
+    r"(?:would|will|might|could|should) (?:impress|stand out to|matter to|i (?:lead with|highlight))\b", re.I,
 )
 
 
@@ -569,11 +571,13 @@ def resume_summary(sections, focus="overview"):
     return "From your saved resume:\n" + "\n".join(lines)
 
 
+WORK_VERB = r"(?:help(?:ed)?|support(?:ed)?|handl(?:e|ed)|resolv(?:e|ed)|manag(?:e|ed)|improv(?:e|ed)|build|built)"
 RESUME_QUESTION = re.compile(
     r"^(?:(?:can|could) you )?(?:please )?(?:what (?:did i do|have i done) (?:with|using|on|at)|"
     r"(?:where|when) did i (?:use|work (?:at|with))|did i (?:use|work with)|"
     r"what evidence do i have for|(?:which|what) (?:resume )?(?:bullet|line) supports|"
-    r"show (?:me )?(?:the (?:resume )?evidence for|where i used))\s+(.{1,120}?)[.?!]*$",
+    r"show (?:me )?(?:the (?:resume )?evidence for|where i used)|"
+    rf"how (?:did|have) i(?=\s+{WORK_VERB}\b))\s+(.{{1,120}}?)[.?!]*$",
     re.I,
 )
 CLEAR_TARGET = re.compile(
@@ -599,6 +603,7 @@ def resume_evidence(sections, topic, embed):
     alias = SKILL_ALIASES.get(term, term)
     anchors = claim_terms(topic)
     generic = {"administration", "dashboard", "engineering", "project", "report", "system", "tool", "work"}
+    action_query = re.match(rf"^{WORK_VERB}\b", topic, re.I)
     names = {name for name in set(SKILL_ALIASES) | set(SKILL_ALIASES.values()) if includes(topic, name)}
     if not topic.isupper():
         names.update(word.casefold() for word in topic.split() if sum(char.isupper() for char in word) > 1)
@@ -613,7 +618,9 @@ def resume_evidence(sections, topic, embed):
                 direct.setdefault(text, item)
             elif not direct and len(anchors) > 1:
                 for clause in clauses:
-                    if (evidence_strength(clause)[0] and (anchors - generic) & claim_terms(clause)
+                    overlap = anchors & claim_terms(clause)
+                    if (evidence_strength(clause)[0] and overlap - generic
+                            and (action_query or len(anchors) == 2 or overlap == anchors)
                             and all(includes(clause, name) or includes(clause, SKILL_ALIASES.get(name, name))
                                     for name in names)):
                         related.setdefault(clause, {**item, "related": True})

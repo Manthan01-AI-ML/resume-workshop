@@ -64,7 +64,7 @@ Company lookup receives the company and role. The rewrite step receives the rele
 ## How the match score works
 
 1. Parse and deduplicate up to 18 qualifications, prioritizing required ones. Headings, bullets, and phrases such as “must have” identify requirements. In a short posting such as “Support Engineer” followed by “Python is required” and “Kubernetes is required,” only those two qualifications count. Preferred qualifications stay outside the score.
-2. Assign one point for direct support, half a point for partial evidence, and zero for a gap. Local BGE embeddings and Qdrant surface related lines for partial evidence. An **and** requires each part. An **or** requires one complete alternative. For `(Python and SQL) or (Java and Go)`, evidence for Python and SQL earns full credit for one qualification. Python and Go alone earn partial credit.
+2. Assign one point for direct support, half a point for partial evidence, and zero for a gap. Local BGE embeddings and Qdrant surface related lines for partial evidence. An **and** requires each part. An **or** requires one complete alternative. Both `(Python and SQL) or (Java and Go)` and `either Python and SQL or Java and Go` count as one qualification. Python and Go alone earn partial credit.
 3. Divide the points by the number of required qualifications and multiply by 100. If three requirements are supported, partial and missing respectively, coverage is `(1 + 0.5 + 0) / 3 × 100 = 50%`.
 
 Each saved version keeps its display text and the evidence used for matching. A correction saved through **Edit extracted text** updates that section’s evidence and refreshes the score. Generated wording keeps the underlying evidence. This score measures evidence for the selected posting.

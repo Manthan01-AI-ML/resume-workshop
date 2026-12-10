@@ -168,6 +168,16 @@ def test_role_title_above_a_plain_skill_list_is_not_scored():
     assert [row["requirement"] for row in rows] == ["Python", "Kubernetes"]
 
 
+@pytest.mark.parametrize("jd", [
+    "Support Engineer\nPython is required. Kubernetes is not required.",
+    "Support Engineer\nPython is required.\nBenefits\n- Health insurance\n- Paid leave",
+])
+def test_optional_text_is_not_in_the_required_denominator(jd):
+    rows, score = match_jd(jd, [{"text": "Python"}], [], None)
+    assert score == 100
+    assert [row["requirement"] for row in rows if not row["preferred"]] == ["Python is required."]
+
+
 def test_reload_refreshes_a_match_from_the_old_rubric(sample):
     client, path = sample
     jd = "Support Engineer\nPython is required.\nKubernetes is required."
@@ -211,6 +221,13 @@ def test_nested_group_preserves_skill_prefixes_and_uses_the_complete_branch():
     rows, score = match_jd(jd, [{"text": "FastAPI\nPython\nJava\nGo"}], [], None)
     assert score == 100
     assert rows[0]["evidence"] == "FastAPI\nJava\nGo"
+
+
+def test_either_can_introduce_complete_branches_without_parentheses():
+    jd = "Either Python and SQL or Java and Go"
+    assert match_jd(jd, [{"text": "Python\nSQL"}], [], None)[1] == 100
+    assert match_jd(jd, [{"text": "Java\nGo"}], [], None)[1] == 100
+    assert match_jd(jd, [{"text": "Python\nGo"}], [], None)[1] == 50
 
 
 def test_new_confirmation_hides_old_suggestions_until_match_is_refreshed(sample):
