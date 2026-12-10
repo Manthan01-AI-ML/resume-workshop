@@ -28,6 +28,8 @@ Run `python -m pytest -q` with the Firestore emulator running. The public [CI wo
 | Name a bullet in a multi-step chat request | The proposal edits the named bullet. If more than one bullet matches, replying with its number continues the edit. |
 | Change the target or resume with a preview open | Apply asks for a fresh preview. Retrying an applied proposal keeps the saved version. |
 | Upload a PDF with a programming-language row inside Technical Skills | The row stays in Technical Skills. A separate spoken Languages section keeps its own heading. |
+| Upload a PDF with consecutive employers or a date and location on one line | Each role keeps its own employer, dates, location, and bullets. A separate Key Achievements heading keeps its own section. |
+| Import a skills table with a wrapped value | The wrapped items stay under their original skill category. |
 | Download a dense one-page PDF upload after an edit | A compact layout retains all saved text on one page when it fits. Content that needs more space continues on later pages. |
 
 Tests use controlled provider replies for cases such as timeouts and rejected drafts. The browser walkthrough separately exercises a local chat model, the Firestore emulator, live company guidance, and the exported documents. It uses fictional resumes.

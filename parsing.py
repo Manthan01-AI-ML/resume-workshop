@@ -14,7 +14,7 @@ from docx.table import Table
 from lxml.etree import XMLSyntaxError
 import pymupdf
 
-from resume_structure import BULLET, CAMEL_BOUNDARY, DATE_LINE, section_kind
+from resume_structure import BULLET, CAMEL_BOUNDARY, DATE_LINE, EMPLOYER, ROLE, date_details, header_fields, section_kind
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
@@ -85,10 +85,14 @@ def dated_blocks(blocks, width):
     return result
 
 
+def starts_resume_row(line):
+    return bool(section_kind(line) or date_details(line) or ("|" in line and header_fields(line, ROLE, EMPLOYER)))
+
+
 def join_bullet_wraps(lines):
     rows = []
     for line in lines:
-        if rows and BULLET.match(rows[-1]) and not BULLET.match(line):
+        if rows and BULLET.match(rows[-1]) and not BULLET.match(line) and not starts_resume_row(line.strip()):
             rows[-1] += " " + line.strip()
         else:
             rows.append(line)
@@ -132,7 +136,11 @@ def skill_table(blocks):
             columns.append(right["origin"][0])
             break
         else:
-            rows.extend("".join(span["text"] for span in line).strip() for line in lines)
+            text = ["".join(span["text"] for span in line).strip() for line in lines]
+            if columns and len(lines) == 1 and abs(spans[0]["origin"][0] - columns[-1]) <= 8:
+                rows[-1] += " " + text[0]
+            else:
+                rows.extend(text)
     return "\n".join(rows) if len(columns) > 1 and max(columns) - min(columns) <= 8 else ""
 
 
@@ -451,7 +459,8 @@ def parse_resume(filename, data, *, details=None):
             lines.append(line)
             bullet_indent = indent
         elif (extension == ".pdf" and line and bullet_indent is not None
-              and (indent > bullet_indent or (line[0].islower() and not lines[-1].endswith((".", "!", "?"))))):
+              and (indent > bullet_indent or (line[0].islower() and not lines[-1].endswith((".", "!", "?"))))
+              and not starts_resume_row(line)):
             lines[-1] += " " + line
         elif line:
             lines.append(line)

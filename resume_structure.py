@@ -8,7 +8,8 @@ SECTION_ALIASES = {
     "skills": {"skills", "technical skills", "core competencies", "quality systems"},
     "summary": {"summary", "profile", "objective", "career objectives", "professional summary", "overview"},
     "projects": {"projects", "selected documentation", "research and community work", "selected improvement"},
-    "text": {"certifications", "awards", "publications", "languages", "volunteering", "professional development", "interests"},
+    "text": {"certifications", "awards", "achievements", "key achievements", "publications", "languages",
+             "volunteering", "professional development", "interests"},
 }
 SECTION_HEADINGS = {alias.replace(" ", ""): kind for kind, aliases in SECTION_ALIASES.items() for alias in aliases}
 SECTION_SUFFIXES = {
@@ -46,7 +47,8 @@ def section_kind(title):
 
 YEAR = r"(?:19|20)\d{2}"
 MONTH = r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
-DATE = rf"(?:(?:{MONTH})\.?\s*|(?:0?[1-9]|1[0-2])[/.-])?{YEAR}"
+DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+DATE = rf"(?:(?:{DAY}\s+)?(?:{MONTH})\.?\s*|(?:0?[1-9]|1[0-2])[/.-])?{YEAR}"
 RANGE = rf"{DATE}(?:\s*(?:[-–—]|\bto\b)\s*(?:{DATE}|present|current|now|ongoing))?"
 DATE_LINE = re.compile(rf"{RANGE}", re.IGNORECASE)
 DATE_SUFFIX = re.compile(rf"(?:\s+|[,|]\s*)(?:\((?P<wrapped>{RANGE})\)|(?P<dates>{RANGE}))$", re.IGNORECASE)
@@ -57,7 +59,7 @@ ROLE = re.compile(
     r"\b(?:engineer|developer|designer|analyst|manager|director|consultant|intern|associate|"
     r"assistant|specialist|coordinator|officer|lead|architect|scientist|researcher|administrator|"
     r"producer|editor|teacher|writer|founder|owner|accountant|supervisor|technician|representative|"
-    r"executive|strategist|fellow|recruiter|student|planner|registrar|educator|apprentice|president|advisor)\b",
+    r"executive|strategist|marketer|fellow|recruiter|student|planner|registrar|educator|apprentice|president|advisor)\b",
     re.IGNORECASE,
 )
 EMPLOYER = re.compile(
@@ -92,6 +94,15 @@ def split_date_suffix(line):
         return line, ""
     text = line[:match.start()].rstrip(" ,|–—")
     return text.removesuffix(" -").rstrip(), match["wrapped"] or match["dates"]
+
+
+def date_details(line):
+    parts = re.split(r"\s*[|\t]\s*", line.strip(), maxsplit=1)
+    if DATE_LINE.fullmatch(parts[0]):
+        return parts[0], parts[1] if len(parts) == 2 else ""
+    if len(parts) == 2 and DATE_LINE.fullmatch(parts[1]):
+        return parts[1], parts[0]
+    return None
 
 
 def has_name_marker(pattern, line):
@@ -153,7 +164,7 @@ def organization_details(line, pattern, dated):
 def entry_header(lines, index, title_pattern, organization_pattern):
     line = lines[index].strip()
     following = lines[index + 1].strip() if index + 1 < len(lines) else ""
-    third_is_date = index + 2 < len(lines) and DATE_LINE.fullmatch(lines[index + 2].split("\t", 1)[0].strip()) is not None
+    third_is_date = index + 2 < len(lines) and date_details(lines[index + 2]) is not None
     fields = header_fields(line, title_pattern, organization_pattern)
     if fields is None or not fields[0]:
         organization = organization_details(line, organization_pattern, third_is_date)
@@ -176,13 +187,9 @@ def structured_entries(lines, title_pattern, organization_pattern):
         line = lines[index].strip()
         fields, consumed = entry_header(lines, index, title_pattern, organization_pattern)
         if fields and not fields[2] and index + consumed < len(lines):
-            adjacent = lines[index + consumed].strip()
-            dates, _, location = adjacent.partition("\t")
-            if DATE_LINE.fullmatch(dates):
-                if location:
-                    fields = (*fields[:2], f"{dates}\n{location}")
-                else:
-                    fields = (*fields[:2], dates)
+            if adjacent := date_details(lines[index + consumed]):
+                dates, location = adjacent
+                fields = (*fields[:2], f"{dates}\n{location}" if location else dates)
                 consumed += 1
         if fields:
             title, organization, dates = fields

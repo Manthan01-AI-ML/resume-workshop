@@ -15,6 +15,54 @@ def image_of(text, width=500, height=280):
         return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
 
 
+def test_pdf_keeps_role_headers_out_of_the_preceding_bullet():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((40, 40), "Avery Example", fontsize=15)
+        page.insert_text((40, 68), "WORK EXPERIENCE", fontsize=13, fontname="hebo")
+        page.insert_text((40, 93), (
+            "Northwind Studio | Digital Marketing Manager\n"
+            "3 August 2026 - Present | India\n"
+            "- Planned campaigns and reviewed\n"
+            "  weekly results.\n"
+            "Harbor Academy | Digital Marketer\n"
+            "New Delhi | November 2024 - 27 July 2026\n"
+            "- Managed paid search."
+        ), fontsize=10)
+        page.insert_text((40, 230), "KEY ACHIEVEMENTS", fontsize=13, fontname="hebo")
+        page.insert_text((40, 253), "- Increased conversions by 12%.", fontsize=10)
+        sections = parse_resume("roles.pdf", pdf.tobytes())
+
+    assert [section["title"] for section in sections] == ["Resume details", "WORK EXPERIENCE", "KEY ACHIEVEMENTS"]
+    entries = structure_section(sections[1])["entries"]
+    assert [(role["title"], role["organization"], role["dates"], role.get("location"), role["lines"])
+            for role in entries] == [
+        ("Digital Marketing Manager", "Northwind Studio", "3 August 2026 - Present", "India",
+         ["- Planned campaigns and reviewed weekly results."]),
+        ("Digital Marketer", "Harbor Academy", "November 2024 - 27 July 2026", "New Delhi",
+         ["- Managed paid search."]),
+    ]
+
+
+def test_pdf_skill_table_keeps_wrapped_values_under_their_column():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((40, 40), "Avery Example", fontsize=15)
+        page.insert_text((40, 68), "CORE SKILLS", fontsize=13, fontname="hebo")
+        page.insert_text((40, 90), "Creative", fontsize=10, fontname="hebo")
+        page.insert_text((140, 90), "Canva, Premiere Pro,", fontsize=10)
+        page.insert_text((140, 103), "Photoshop (Basic)", fontsize=10)
+        page.insert_text((40, 116), "Analytics", fontsize=10, fontname="hebo")
+        page.insert_text((140, 116), "Google Analytics,", fontsize=10)
+        page.insert_text((140, 129), "WordPress, Blogger", fontsize=10)
+        _, skills = parse_resume("wrapped-skills.pdf", pdf.tobytes())
+
+    assert structure_section(skills)["groups"] == [
+        {"label": "Creative", "items": ["Canva", "Premiere Pro", "Photoshop (Basic)"]},
+        {"label": "Analytics", "items": ["Google Analytics", "WordPress", "Blogger"]},
+    ]
+
+
 @pytest.mark.parametrize(("label_font", "row_gap", "next_section"), [
     ("hebo", 13, False),
     ("hebo", 21, False),
