@@ -6,9 +6,9 @@ SECTION_ALIASES = {
     "experience": {"experience", "work experience", "professional experience", "employment history", "work history"},
     "education": {"education", "academic background", "education and training", "technical education"},
     "skills": {"skills", "technical skills", "core competencies", "quality systems"},
-    "summary": {"summary", "profile", "objective", "professional summary", "overview"},
+    "summary": {"summary", "profile", "objective", "career objectives", "professional summary", "overview"},
     "projects": {"projects", "selected documentation", "research and community work", "selected improvement"},
-    "text": {"certifications", "awards", "publications", "languages", "volunteering", "professional development"},
+    "text": {"certifications", "awards", "publications", "languages", "volunteering", "professional development", "interests"},
 }
 SECTION_HEADINGS = {alias.replace(" ", ""): kind for kind, aliases in SECTION_ALIASES.items() for alias in aliases}
 SECTION_SUFFIXES = {
@@ -52,7 +52,7 @@ EMPLOYER = re.compile(
     r"agency|association|center|centre|foundation|group|lab|labs|network|studio)$", re.IGNORECASE,
 )
 QUALIFICATION = re.compile(
-    r"^(?:bachelor|master|doctor(?:ate)?|diploma|associate|certificate|high school|"
+    r"^(?:pass \d{1,2}(?:th|st|nd|rd)\b|bachelor|master|doctor(?:ate)?|diploma|associate|certificate|high school|"
     r"b\.?\s?(?:a|ba|fa|sc|s|tech|e|com|eng)|m\.?\s?(?:a|fa|sc|s|tech|e|com|eng|ba|ca)|"
     r"ph\.?d|ged|a\.?s|a\.?a\.?s?)\b|^(?:B[AS]|M[AS])(?=in\s*(?-i:[A-Z]))", re.IGNORECASE,
 )
@@ -85,6 +85,10 @@ def has_name_marker(pattern, line):
     return pattern.search(CAMEL_BOUNDARY.sub(" ", line)) is not None
 
 
+def role_qualifier(text):
+    return text.casefold() in WORK_ARRANGEMENTS | {"intern", "internship"}
+
+
 def header_fields(line, title_pattern, organization_pattern):
     if not line or BULLET.match(line) or RESPONSIBILITY.search(line) or len(line) > 180:
         return None
@@ -94,6 +98,9 @@ def header_fields(line, title_pattern, organization_pattern):
     line, dates = split_date_suffix(line)
 
     parts = HEAD_SEPARATOR.split(line)
+    if (len(parts) == 2 and role_qualifier(parts[1]) and "|" not in line
+            and has_name_marker(title_pattern, parts[0])):
+        return line, "", dates
     if len(parts) == 1:
         parts = re.split(r"\s+(?:at|@)\s+", line, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) == 1 and ", " in line:
@@ -119,7 +126,8 @@ def organization_details(line, pattern, dated):
     if not line or BULLET.match(line) or RESPONSIBILITY.search(line):
         return None
     line, dates = split_date_suffix(line)
-    if has_name_marker(pattern, line):
+    name = line.split(" (", 1)[0].rstrip()
+    if has_name_marker(pattern, name):
         return line, dates
     words = line.split()
     if ((dated or dates) and 1 <= len(words) <= 6 and line.casefold() not in WORK_ARRANGEMENTS
@@ -132,7 +140,7 @@ def organization_details(line, pattern, dated):
 def entry_header(lines, index, title_pattern, organization_pattern):
     line = lines[index].strip()
     following = lines[index + 1].strip() if index + 1 < len(lines) else ""
-    third_is_date = index + 2 < len(lines) and DATE_LINE.fullmatch(lines[index + 2].strip()) is not None
+    third_is_date = index + 2 < len(lines) and DATE_LINE.fullmatch(lines[index + 2].split("\t", 1)[0].strip()) is not None
     fields = header_fields(line, title_pattern, organization_pattern)
     if fields is None or not fields[0]:
         organization = organization_details(line, organization_pattern, third_is_date)
@@ -156,12 +164,19 @@ def structured_entries(lines, title_pattern, organization_pattern):
         fields, consumed = entry_header(lines, index, title_pattern, organization_pattern)
         if fields and not fields[2] and index + consumed < len(lines):
             adjacent = lines[index + consumed].strip()
-            if DATE_LINE.fullmatch(adjacent):
-                fields = (*fields[:2], adjacent)
+            dates, _, location = adjacent.partition("\t")
+            if DATE_LINE.fullmatch(dates):
+                if location:
+                    fields = (*fields[:2], f"{dates}\n{location}")
+                else:
+                    fields = (*fields[:2], dates)
                 consumed += 1
         if fields:
             title, organization, dates = fields
+            dates, _, location = dates.partition("\n")
             active = {"title": title, "organization": organization, "dates": dates, "header": "", "lines": []}
+            if location:
+                active["location"] = location
             entries.append(active)
         elif line and (active is None or ("|" in line and not BULLET.match(line) and not RESPONSIBILITY.search(line))):
             is_header = "|" in line and not BULLET.match(line) and not RESPONSIBILITY.search(line)
@@ -191,15 +206,20 @@ def skill_items(line):
 def structured_skills(lines):
     groups, remaining = [], []
     has_group = any(SKILL_GROUP.fullmatch(BULLET.sub("", line.strip(), count=1)) for line in lines)
-    for original in lines:
+    for index, original in enumerate(lines):
         line = BULLET.sub("", original.strip(), count=1)
         group = SKILL_GROUP.fullmatch(line)
         items = skill_items(group["items"] if group else line)
-        if not items or any(len(item.split()) > 6 or SKILL_PROSE.search(item) for item in items):
+        if (not group and not BULLET.match(original) and len(items) == 1 and line[:1].isupper()
+                and len(line.split()) <= 8 and index + 1 < len(lines) and BULLET.match(lines[index + 1])):
+            groups.append({"label": line, "items": []})
+        elif not items or any(len(item.split()) > 6 or SKILL_PROSE.search(item) for item in items):
             if original.strip():
                 remaining.append(original)
         elif group:
             groups.append({"label": group["label"], "items": items})
+        elif BULLET.match(original) and groups and groups[-1]["label"]:
+            groups[-1]["items"].extend(items)
         elif has_group and len(items) == 1:
             remaining.append(original)
         elif groups and not groups[-1]["label"]:
@@ -207,6 +227,43 @@ def structured_skills(lines):
         else:
             groups.append({"label": "", "items": items})
     return groups, remaining
+
+
+def project_blocks(lines):
+    projects, remaining = [], []
+    for block in "\n".join(lines).strip().split("\n\n"):
+        rows = block.splitlines()
+        if not rows:
+            continue
+        title, *body = rows
+        if (body and len(title.split()) <= 12 and not BULLET.match(title)
+                and not title.endswith((".", "!", "?")) and not RESPONSIBILITY.search(title)):
+            text = re.sub(r"(?<=\w)-\n(?=\w)", "-", "\n".join(body))
+            projects.append({"title": title, "text": " ".join(text.splitlines())})
+        else:
+            remaining.extend(block.splitlines())
+    return projects, remaining
+
+
+def contact_fields(lines):
+    if not lines:
+        return []
+    return [part.strip() for part in re.split(r" {2,}|\t+", lines[0], maxsplit=1)]
+
+
+def contact_label(line):
+    value = line.casefold()
+    if "@" in value and "://" not in value:
+        return "Email"
+    if re.fullmatch(r"[+()0-9. -]+", value) and sum(char.isdigit() for char in value) >= 7:
+        return "Phone"
+    if "linkedin.com/" in value:
+        return "LinkedIn"
+    if "github.com/" in value:
+        return "GitHub"
+    if value.startswith(("https://", "http://", "www.")):
+        return "Website"
+    return "Location" if "," in line and len(line.split()) <= 10 else "Details"
 
 
 def structure_section(section):
@@ -220,8 +277,16 @@ def structure_section(section):
     kind = section_kind(section["title"])
     lines = section["text"].splitlines()
     display = {"kind": "text", "entries": [], "groups": [], "lines": lines}
-    if kind == "summary":
+    if section["title"] == "Resume details" and lines and len(lines[0].split()) <= 12 and any(
+        "@" in line or "http" in line for line in lines[1:]):
+        contacts = [(contact_label(line), line) for line in lines[1:] if line.strip()]
+        display.update(kind="contact", identity=contact_fields(lines), contacts=contacts, lines=[])
+    elif kind == "summary":
         display["kind"] = kind
+    elif kind == "projects" and any(lines):
+        projects, remaining = project_blocks(lines)
+        if projects:
+            display.update(kind="projects", projects=projects, lines=remaining)
     elif kind == "experience":
         entries = structured_entries(lines, ROLE, EMPLOYER)
         if entries:

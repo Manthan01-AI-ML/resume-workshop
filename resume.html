@@ -128,7 +128,7 @@
     .sample-option { border-top: 1px solid var(--control); margin-top: 1.25rem; padding-top: .9rem; }
     .sample-option p { margin: .5rem 0 0; }
     .workspace {
-      display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .59fr);
       gap: clamp(1rem, 2.5vw, 1.5rem); align-items: start; margin-top: 1rem;
     }
     .workspace > *, .comparison > * { min-width: 0; }
@@ -142,9 +142,21 @@
     .resume-section { border-top: 1px solid var(--line); }
     .resume-section > summary { min-height: 3.15rem; padding: .75rem 1.25rem; color: var(--ink); font-weight: 650; }
     .resume-section > summary:hover { background: var(--canvas); }
-    .resume-section > summary .meta { float: right; margin-left: .5rem; font-weight: 500; }
-    .resume-section [data-open-label], .resume-section[open] [data-closed-label] { display: none; }
-    .resume-section[open] [data-open-label] { display: inline; }
+    .resume-section > summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; list-style: none; }
+    .resume-section > summary::-webkit-details-marker { display: none; }
+    .resume-section > summary::after {
+      content: ""; width: .45rem; height: .45rem; margin-inline-end: .25rem;
+      border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);
+      transform: rotate(45deg); flex: none;
+    }
+    .resume-section[open] > summary::after { transform: rotate(225deg); }
+    .contact-name { margin: 0; font-size: clamp(1.35rem, 2.1vw, 1.8rem); letter-spacing: -.025em; overflow-wrap: anywhere; }
+    .contact-role { margin: .15rem 0 .9rem; color: var(--muted); }
+    .contact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1.2rem; margin: .65rem 0 0; }
+    .contact-grid dt { color: var(--muted); font-size: .8rem; font-weight: 650; }
+    .contact-grid dd { margin: .1rem 0 0; overflow-wrap: anywhere; font-size: .9rem; }
+    .project-description { margin: .35rem 0 0; max-width: 70ch; overflow-wrap: anywhere; }
+    .entry-location { display: block; margin-top: .12rem; }
     .section-content { padding: 0 1.25rem 1.25rem; }
     .resume-entry + .resume-entry { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
     .entry-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem 1rem; }
@@ -228,7 +240,7 @@
       .jump a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     }
     @media (max-width: 520px) {
-      .entry-heading { grid-template-columns: minmax(0, 1fr); }
+      .entry-heading, .contact-grid { grid-template-columns: minmax(0, 1fr); }
       .entry-dates { text-align: left; }
       .comparison, .import-receipt { grid-template-columns: minmax(0, 1fr); }
       .import-receipt .button-link { grid-area: auto; justify-self: start; }
@@ -376,8 +388,23 @@
       {% for section in sections %}
         {% set view = section_views[loop.index0] %}
         <details class="resume-section" data-section-kind="{{ view.kind }}"{% if sections|length == 1 or view.kind != 'text' %} open{% endif %}>
-          <summary>{{ section.title }} <span class="meta" data-closed-label>View</span><span class="meta" data-open-label>Collapse</span></summary>
+          <summary>{{ 'Contact details' if view.kind == 'contact' else section.title }}</summary>
           <div class="section-content">
+            {% if view.kind == 'contact' %}
+              <h3 class="contact-name">{{ view.identity[0] }}</h3>
+              {% if view.identity|length > 1 %}<p class="contact-role">{{ view.identity[1] }}</p>{% endif %}
+              <dl class="contact-grid">
+                {% for label, value in view.contacts %}
+                  <div><dt>{{ label }}</dt><dd>{{ value.removeprefix('https://').removeprefix('http://') }}</dd></div>
+                {% endfor %}
+              </dl>
+            {% endif %}
+            {% for project in view.projects %}
+              <article class="resume-entry">
+                <div class="entry-heading"><h3 data-project-title>{{ project.title }}</h3></div>
+                <p class="project-description">{{ project.text }}</p>
+              </article>
+            {% endfor %}
             {% for entry in view.entries %}
               <article class="resume-entry">
                 <div class="entry-heading">
@@ -386,7 +413,9 @@
                     {% if entry.organization %}<p data-entry-organization>{{ entry.organization }}</p>{% endif %}
                     {% if entry.header %}<h3 data-entry-header>{{ entry.header }}</h3>{% endif %}
                   </div>
-                  {% if entry.dates %}<p class="entry-dates" data-entry-dates>{{ entry.dates }}</p>{% endif %}
+                  {% if entry.dates %}
+                    <p class="entry-dates"><span data-entry-dates>{{ entry.dates }}</span>{% if entry.location %}<span class="entry-location">{{ entry.location }}</span>{% endif %}</p>
+                  {% endif %}
                 </div>
                 {% if entry.lines %}
                   <ul class="entry-details">

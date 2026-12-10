@@ -14,7 +14,7 @@ from docx.table import Table
 from lxml.etree import XMLSyntaxError
 import pymupdf
 
-from resume_structure import BULLET, CAMEL_BOUNDARY, section_kind
+from resume_structure import BULLET, CAMEL_BOUNDARY, DATE_LINE, section_kind
 
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
@@ -35,6 +35,107 @@ def ocr_model():
     from rapidocr_onnxruntime import RapidOCR
     weights = Path(__file__).with_name("models") / "en_PP-OCRv5_rec_mobile.onnx"
     return RapidOCR(rec_model_path=str(weights), intra_op_num_threads=2, inter_op_num_threads=1)
+
+
+def page_bands(blocks, width):
+    # A page may switch from a contact grid to prose to columns of skills.
+    if any(block[0] >= width * .36 and section_kind(block[4].strip()) for block in blocks):
+        return [(None, None, blocks)]
+    headings = [block for block in blocks if section_kind(block[4].strip())]
+    if not headings:
+        return [(None, None, blocks)]
+    bands = []
+    body = []
+    heading = None
+    for block in sorted(blocks, key=lambda block: (block[1], block[0])):
+        if block in headings:
+            bands.append((section_kind(heading[4].strip()) if heading else None, heading, body))
+            heading, body = block, []
+        else:
+            body.append(block)
+    return [*bands, (section_kind(heading[4].strip()), heading, body)]
+
+
+def dated_blocks(blocks, width):
+    side = [block for block in blocks if block[2] < width * .28
+            and DATE_LINE.fullmatch(block[4].splitlines()[0].strip())]
+    if not side:
+        return None
+    right = {}
+    for date in side:
+        candidates = [block for block in blocks if block[0] > date[2] + 8 and abs(block[1] - date[1]) <= 5]
+        if candidates:
+            right[min(candidates, key=lambda block: block[0])] = date
+    if not right:
+        return None
+    result = []
+    for block in blocks:
+        if block in right.values():
+            continue
+        lines = block[4].strip().splitlines()
+        if block in right:
+            dates, *location = right[block][4].strip().splitlines()
+            split = min(2, len(lines))
+            if split == 2 and lines[1].count("(") > lines[1].count(")"):
+                end = next((i for i in range(2, len(lines)) if ")" in lines[i] and not BULLET.match(lines[i])), None)
+                if end is not None and not any(BULLET.match(line) for line in lines[2:end]):
+                    lines[1:end + 1] = [" ".join(lines[1:end + 1])]
+            lines[split:split] = ["\t".join([dates, *location])]
+        result.append(join_bullet_wraps(lines))
+    return result
+
+
+def join_bullet_wraps(lines):
+    rows = []
+    for line in lines:
+        if rows and BULLET.match(rows[-1]) and not BULLET.match(line):
+            rows[-1] += " " + line.strip()
+        else:
+            rows.append(line)
+    return "\n".join(rows)
+
+
+def skill_rows(page, blocks):
+    midpoint = page.rect.width / 2
+    spanning = {block[5] for block in blocks if block[0] < midpoint < block[2]}
+    if not spanning:
+        return blocks
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    split = {}
+    for block in page.get_text("dict", flags=flags)["blocks"]:
+        if block["number"] not in spanning:
+            continue
+        rows = [(*line["bbox"], "".join(span["text"] for span in line["spans"])) for line in block["lines"]]
+        if (any(row[2] <= midpoint for row in rows)
+                and any(row[0] >= midpoint for row in rows)
+                and not any(row[0] < midpoint < row[2] for row in rows)):
+            split[block["number"]] = rows
+    return [row for block in blocks for row in split.get(block[5], [block])]
+
+
+def native_text(page, blocks):
+    bands = page_bands(blocks, page.rect.width)
+    if len(bands) == 1:
+        ordered = column_order(blocks, page.rect.width)
+        return (page.get_text(sort=True).strip() if ordered is blocks else
+                "\n".join(block[4].strip() for block in ordered))
+
+    parts = []
+    for kind, heading, body in bands:
+        if heading:
+            parts.append(heading[4].strip())
+        dated = dated_blocks(body, page.rect.width) if kind in {"experience", "education"} else None
+        if dated is not None:
+            parts.extend(dated)
+        elif kind == "experience" or kind is None:
+            parts.extend(join_bullet_wraps(block[4].strip().splitlines())
+                         for block in column_order(body, page.rect.width))
+        elif kind == "projects":
+            parts.append("\n\n".join(block[4].strip() for block in body))
+        else:
+            rows = skill_rows(page, body) if kind == "skills" else body
+            parts.extend(block[4].strip() for block in column_order(rows, page.rect.width))
+    return "\n".join(parts)
 
 
 def column_order(blocks, width):
@@ -133,8 +234,7 @@ def unwrap_pdf_lines(text, blocks):
 def extract_page(page):
     blocks = [block for block in page.get_text("blocks", sort=True) if block[6] == 0 and block[4].strip()]
     native = column_order(blocks, page.rect.width)
-    text = (page.get_text(sort=True).strip() if native is blocks else
-            "\n".join(block[4].strip() for block in native))
+    text = native_text(page, blocks).replace("\u2060", "")
     text = unwrap_pdf_lines(text, native)
     images = {image["bbox"] for image in page.get_image_info()}
     image_area = sum((pymupdf.Rect(box) * page.rotation_matrix & page.rect).get_area() for box in images)
@@ -303,6 +403,8 @@ def parse_resume(filename, data, *, details=None):
             lines.append(line)
             bullet_indent = None
         else:
+            if lines and lines[-1] and section_kind(title) == "projects":
+                lines.append("")
             bullet_indent = None
     if lines:
         sections.append({"title": title, "text": "\n".join(lines)})

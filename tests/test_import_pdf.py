@@ -5,6 +5,7 @@ import pymupdf
 import pytest
 
 from parsing import ResumeImportError, parse_resume
+from resume_structure import structure_section
 
 
 def image_of(text, width=500, height=280):
@@ -184,3 +185,47 @@ def test_wrapped_skill_stays_a_single_phrase():
         sections = parse_resume("wrapped.pdf", pdf.tobytes())
 
     assert sections == [{"title": "Collections Skills", "text": "Loan administration, Rights documentation"}]
+
+
+def test_pdf_reads_layout_changes_within_a_page():
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=600, height=800)
+        lines = [
+            (45, 40, "Alex Example  Data Analyst"),
+            (60, 62, "alex@example.com"),
+            (325, 62, "https://example.com/portfolio"),
+            (60, 80, "Pune, Maharashtra"),
+            (325, 80, "+91 1234567890"),
+            (45, 110, "Career Summary"),
+            (45, 131, "Data analyst who builds dashboards and supports teams across the business."),
+            (45, 160, "Professional Experience"),
+            (45, 182, "01/2024 - Present\nPune, India"),
+            (165, 182, "Data Analyst\nExample Labs\n- Built a weekly report."),
+            (45, 260, "Skills"),
+            (45, 281, "Analytics"),
+            (325, 281, "Delivery"),
+            (55, 302, "- Python, SQL"),
+            (335, 302, "- Docker, Git"),
+            (45, 344, "Projects"),
+            (45, 368, "Inventory Dashboard\nBuilt a weekly view of stock over time."),
+            (45, 420, "Delivery Tracker\nDeveloped a queue for incoming work."),
+        ]
+        for x, y, text in lines:
+            page.insert_text((x, y), text)
+        sections = parse_resume("mixed-layout.pdf", pdf.tobytes())
+
+    details, summary, experience, skills, projects = sections
+    assert "https://example.com/portfolio" in details["text"]
+    assert "+91 1234567890" in details["text"]
+    assert summary["text"].startswith("Data analyst")
+    view = structure_section(experience)
+    assert [(entry["title"], entry["dates"], entry["location"]) for entry in view["entries"]] == [
+        ("Data Analyst", "01/2024 - Present", "Pune, India"),
+    ]
+    assert structure_section(skills)["groups"] == [
+        {"label": "Analytics", "items": ["Python", "SQL"]},
+        {"label": "Delivery", "items": ["Docker", "Git"]},
+    ]
+    assert [project["title"] for project in structure_section(projects)["projects"]] == [
+        "Inventory Dashboard", "Delivery Tracker",
+    ]
