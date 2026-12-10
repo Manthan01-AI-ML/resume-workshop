@@ -282,9 +282,10 @@ def test_clarification_then_follow_up_carries_the_confirmed_fact():
     assert "Candidate confirmation" in page
     preview = re.search(r'href="([^"]+/proposals/[^"]+)"', page).group(1)
     assert "Owned the rollback plan." in client.get(preview).text
-    client.post(f"{path}/chat", data={"message": "Shorten that"})
+    client.post(f"{path}/chat", data={"message": "Rephrase that"})
     assert observed[0]["bullet"] == "Supported a FastAPI rollout. Owned the rollback plan."
     assert observed[0]["source"] == "Supported a FastAPI rollout."
+    assert observed[0]["confirmed_facts"] == ["I owned the rollback plan."]
 
 
 def test_company_timeout_returns_jd_only_without_leaking_resume_text():
@@ -528,12 +529,13 @@ def test_marked_bullet_edit_stays_under_its_employer(request_text):
         return schema(after="Helped roll out FastAPI.", reason="Preserves the candidate's role.")
 
     coach = ResumeCoach(model=model, embed=lambda texts: [[1.0] for _ in texts])
+    rollout = "- Supported a FastAPI rollout over the course of six weeks." if "second" in request_text else "- Supported a FastAPI rollout."
     sections = [{"title": "Experience", "text": "Engineer | Northwind\n- Audited report quality.\n"
-                 "- Supported a FastAPI rollout.\nEngineer | Contoso\n- Built dashboards."}]
+                 f"{rollout}\nEngineer | Contoso\n- Built dashboards."}]
     turn, _ = coach.respond(request_text, "", "FastAPI", 0, sections, sections, {}, None, [])
     assert turn.draft.after.splitlines() == [
         "Engineer | Northwind",
-        *(["- Audited report quality.", "- Helped roll out FastAPI."] if "second" in request_text else
+        *(["- Audited report quality.", "- Supported a FastAPI rollout over six weeks."] if "second" in request_text else
           ["- Helped roll out FastAPI.", "- Audited report quality."]),
         "Engineer | Contoso",
         "- Built dashboards.",
@@ -611,10 +613,10 @@ def test_chat_resumes_jd_and_section_clarifications_then_reviews():
         ("check job match", "Paste the job description"),
         ("Required Qualifications\r\n- FastAPI\r\n- Kubernetes", "50% JD evidence coverage"),
         ("what are the gaps?", "I don’t see evidence for “Kubernetes” in your resume."),
-        ("shorten it", "Which section should I edit?"),
+        ("rewrite it", "Which section should I edit?"),
         ("experience", "Review the proposed update"),
         ("why?", "Keeps the contribution and makes it shorter."),
-        ("apply it", "Open the preview and choose Apply edit"),
+        ("apply that edit", "Open the preview and choose Apply edit"),
     ]:
         assert client.post(f"{path}/chat", data={"message": message}).status_code == 303
         assert expected in client.get(path).text
@@ -677,7 +679,7 @@ def test_short_section_label_resumes_pending_edit(reply):
     client = TestClient(create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model)),
                         follow_redirects=False)
     path = upload(client)
-    assert client.post(f"{path}/chat", data={"message": "shorten it"}).status_code == 303
+    assert client.post(f"{path}/chat", data={"message": "rewrite it"}).status_code == 303
     assert client.post(f"{path}/chat", data={"message": reply}).status_code == 303
     assert "Review proposal" in client.get(path).text
 
@@ -692,9 +694,9 @@ def test_short_refinement_uses_latest_draft_but_asks_without_one():
     coach = ResumeCoach(model=model)
     sections = [{"title": "Experience", "text": "Supported a FastAPI rollout."}]
     draft = {"section": 0, "after": "Helped roll out FastAPI.", "focus": 0}
-    without, _ = coach.respond("shorter", "", "", None, sections, sections, {}, None, [])
+    without, _ = coach.respond("clearer", "", "", None, sections, sections, {}, None, [])
     assert without.clarification == "section"
-    with_draft, _ = coach.respond("shorter", "", "", None, sections, sections, {}, draft, [])
+    with_draft, _ = coach.respond("clearer", "", "", None, sections, sections, {}, draft, [])
     assert with_draft.draft.after == "Helped launch FastAPI."
 
 
@@ -768,17 +770,69 @@ def test_concise_experience_button_can_safely_preview_multiple_bullets():
         pytest.fail("Known wording changes should not require a rewrite model.")
 
     before = ("Northwind | Backend Engineer\n"
-              "- Reduced search time by 40% while achieving 94% matching accuracy using FastAPI.\n"
-              "- Built an audit report over the course of 6 weeks using Python.\n"
+              "- Developed an AI-powered ticket matching system using NLP entity extraction (spaCy), FAISS vector search "
+              "(256-dim embeddings), and multi-factor scoring algorithm, reducing ticket routing time by 80% "
+              "(10 min → 2 min) while achieving 91% matching accuracy and processing 300+ daily tickets via FastAPI and Streamlit interface.\n"
+              "- Built an audit report with the help of Python over the course of 6 weeks in order to flag missing payments.\n"
               "- Supported the database migration.")
     sections = [{"title": "Experience", "text": before}]
     result, metrics = ResumeCoach(model=unexpected_model).respond(
         "Make my Experience bullets more concise.", "", "", None, sections, sections, {}, None, [],
     )
-    assert result.draft.after == before.replace(" while achieving", ", achieving").replace("over the course of", "over")
+    original, edited = before.splitlines(), result.draft.after.splitlines()
+    assert original[0] == edited[0] and original[-1] == edited[-1]
+    for old, new in zip(original[1:3], edited[1:3]):
+        assert len(new.split()) <= len(old.split()) * .88
+    for detail in ("spaCy", "FAISS", "FastAPI", "Streamlit", "80%", "91%", "256-dim", "300+", "10 min → 2 min", "6 weeks"):
+        assert detail in result.draft.after
     assert "I shortened 2 bullets" in result.answer
-    assert "94% matching accuracy" in result.draft.source and "6 weeks" in result.draft.source
+    assert "91% matching accuracy" in result.draft.source and "6 weeks" in result.draft.source
     assert metrics["model_calls"] == 0
+
+
+def test_concise_request_does_not_offer_a_cosmetic_bullet_as_a_rewrite():
+    from agents import ResumeCoach
+
+    def copy(schema, task, **data):
+        return schema(after=data["bullet"], reason="Edited wording.")
+
+    sections = [{"title": "Experience", "text": "- Reduced search time by 40% while achieving 94% accuracy."}]
+    result, _ = ResumeCoach(model=copy).respond(
+        "Make my Experience bullets more concise.", "", "", None, sections, sections, {}, None, [],
+    )
+    assert result.draft is None and "already compact" in result.answer
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("Shorten the first Experience bullet", "already compact"),
+    ("Add Kubernetes to Experience even though I haven't used it", "evidence from work or practice"),
+    ("Can I count the Google Ads course as work experience?", "List the course under Training"),
+])
+def test_chat_answers_short_bullets_and_evidence_questions_directly(message, expected):
+    from agents import ResumeCoach
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("This question does not need a rewrite model.")
+
+    sections = [{"title": "Experience", "text": "- Supported a FastAPI rollout."}]
+    result, metrics = ResumeCoach(model=unexpected, embed=None).respond(
+        message, "", "FastAPI\nKubernetes", None, sections, sections, {}, None, [],
+    )
+    assert expected in result.answer and not result.draft and metrics["model_calls"] == 0
+
+
+@pytest.mark.parametrize("message", ["Why they will select me", "Why would they hire me?"])
+def test_selection_question_has_a_short_evidence_based_answer(message):
+    from agents import ResumeCoach
+
+    sections = [{"title": "Experience", "text": "- Used FastAPI to run the candidate portal."}]
+    result, metrics = ResumeCoach(embed=None).respond(
+        message, "", "FastAPI\nKubernetes", None, sections, sections, {}, None, [],
+    )
+    assert "Your strongest case" in result.answer
+    assert "Used FastAPI to run the candidate portal" in result.answer
+    assert "Kubernetes" in result.answer and len(result.answer.split()) < 55
+    assert result.draft is None and metrics["model_calls"] == 0
 
 
 @pytest.mark.parametrize(("message", "intent", "section", "expected"), [

@@ -577,7 +577,13 @@ def evidence_coverage(rows):
     return round(100 * sum(scores[item["status"]] for item in required) / len(required)) if required else None
 
 
-def match_reply(rows, highlight=False):
+SELECTION_QUESTION = re.compile(
+    r"\bwhy (?:(?:would|should|will) (?:they|you)|(?:they|you) (?:would|should|will)) "
+    r"(?:hire|select|shortlist|choose) me\b", re.I,
+)
+
+
+def match_reply(rows, highlight=False, selection=False):
     required = [row for row in rows if not row["preferred"]]
     if not required:
         return "I found preferred qualifications. Paste the required qualifications so I can calculate a match score."
@@ -585,6 +591,18 @@ def match_reply(rows, highlight=False):
     supported = next((row for row in required if row["status"] == "Supported"), None)
     partial = next((row for row in required if row["status"] == "Partial"), None)
     missing = next((row for row in required if row["status"] == "Evidence missing"), None)
+    if selection:
+        related = [row for row in required if row["status"] == "Partial" and row["evidence"]]
+        best = supported or next((row for row in related if not re.search(r"\byears\b", row["requirement"], re.I)), partial)
+        if best and best["evidence"]:
+            evidence = BULLET.sub("", best["evidence"].splitlines()[0], count=1).strip()
+            parts = evidence.split()
+            excerpt = " ".join(parts[:22]).rstrip(".") + ("…" if len(parts) > 22 else "")
+            answer = f'Your strongest case is this experience from your resume. “{excerpt}”'
+            if missing:
+                gap = " ".join(missing["requirement"].split()[:12]).rstrip(".")
+                answer += f' Prepare to address “{gap}”.'
+            return answer
     if supported:
         reply = f'Your resume shows evidence for “{supported["requirement"].rstrip(".")}”.'
     elif partial:
@@ -742,26 +760,50 @@ def claim_signature(line):
     return " ".join(text.split())
 
 
-def shorten_bullets(text):
+def word_count(text):
+    return sum(any(char.isalnum() for char in token) for token in text.split())
+
+
+def meaningfully_shorter(before, after):
+    original, revised = word_count(before), word_count(after)
+    return 0 < revised <= original - 3 and revised <= original * .90
+
+
+def concise_line(text):
     phrases = ((" in order to ", " to "), (" with the help of ", " using "),
-               (" over the course of ", " over "), (" on a daily basis", " daily"),
-               (" while achieving ", ", achieving "), (" through automated ", " via automated "))
+               (" through the use of ", " using "), (" by means of ", " using "),
+               (" over the course of ", " over "), (" for a period of ", " for "),
+               (" on a daily basis", " daily"), (" on a weekly basis", " weekly"),
+               (" on a monthly basis", " monthly"), (" in collaboration with ", " with "),
+               (" a total of ", " "), (" due to the fact that ", " because "),
+               (" matching system using ", " matching with "), (" scoring algorithm,", " scoring,"),
+               (" while achieving ", ", achieving "), (" through automated ", " via automated "),
+               (" RAG system for ", " RAG for "), (" LangGraph orchestration,", " LangGraph,"),
+               (" FastAPI services,", " FastAPI,"))
+    text = re.sub(r"[ \t]+", " ", text)
+    for original, shorter in phrases:
+        text = text.replace(original, shorter)
+    text = re.sub(r"\bNLP entity extraction \(([\w.+-]+)\)", r"\1 entity extraction", text)
+    text = re.sub(r"(\bvia [\w.+-]+ (?:and|\+) [\w.+-]+) interface(?=[.,]|$)", r"\1", text)
+    text = re.sub(r", reducing ([^,.;()]{1,58}?) by (?=\d+(?:\.\d+)?%)", r". Cut \1 ", text)
+    text = re.sub(r" and reducing ([^,.;()]{1,58}?) by (?=\d+(?:\.\d+)?%)", r" and cut \1 ", text)
+    return text.replace(", enabling ", ". Enabled ")
+
+
+def shorten_bullets(text):
     lines = text.splitlines()
     originals = {}
     for index, line in enumerate(lines):
-        if not BULLET.match(line):
-            continue
-        shorter = line
-        for before, after in phrases:
-            shorter = shorter.replace(before, after)
-        if shorter != line:
+        if BULLET.match(line) and meaningfully_shorter(line, shorter := concise_line(line)):
             originals[index] = line
             lines[index] = shorter
-    if originals:
-        draft = Draft("\n".join(lines), "Tightened phrasing while keeping the details in the original bullets.",
-                      "\n".join(originals.values()))
-        return draft, len(originals), next(iter(originals))
-    return None
+    if not originals:
+        return None
+    before = "\n".join(originals.values())
+    after = "\n".join(lines)
+    saved = word_count(text) - word_count(after)
+    draft = Draft(after, f"Removed {saved} words across the changed bullets. Compare the retained metrics with the originals.", before)
+    return draft, len(originals), next(iter(originals))
 
 
 def chat_help(jd, previous):
@@ -836,9 +878,10 @@ class ResumeCoach:
     @staticmethod
     def route(state):
         message, company = state["message"], state["company"]
-        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
-                                     r"what should I highlight|shortlist|do I qualify)\b", message, re.I))
-        asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
+        selection = bool(SELECTION_QUESTION.search(message))
+        wants_match = selection or bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
+                                                 r"what should I highlight|shortlist|do I qualify)\b", message, re.I))
+        asks_research = not selection and bool(re.search(r"\b(research|company)\b", message, re.I))
         company_edit = bool(re.search(r"\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite)\b", message, re.I))
         named_company = bool(target_company(message))
         wants_research = bool(company and (asks_research or named_company or re.search(r"\b(optimi[sz]e|tailor)\b", message, re.I)))
@@ -882,8 +925,9 @@ class ResumeCoach:
         follow_up = message.casefold().rstrip(".!?").strip()
         refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier|(?:can you )?trim (?:it|this)(?: down)?|"
                                        r"(?:yeh?|isko|ise)(?: thoda)? (?:chhota|short) (?:kar do|karo))(?:,? please)?", follow_up))
-        concise_experience = re.fullmatch(r"(?:please )?(?:make (?:my |the )?experience bullets (?:more concise|shorter)|"
-                                         r"(?:shorten|condense) (?:my |the )?experience bullets)", follow_up)
+        concise_experience = re.fullmatch(r"(?:please )?(?:make (?:my |the )?experience (?:bullets|section) (?:more concise|shorter)|"
+                                         r"(?:shorten|condense) (?:my |the )?experience (?:bullets|section))", follow_up)
+        concise_request = bool(re.search(r"\b(?:concise|short|shorten|shorter|condense|trim|chhota)\b", follow_up))
         wants_edit = bool(new_fact or refine_draft or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"adapt|customi[sz]e|condense|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
@@ -894,15 +938,24 @@ class ResumeCoach:
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
         skill_question = (re.match(r"(?:what|which) (?:tools|technologies|languages|skills)\b", follow_up)
                           and re.search(r"\b(?:have i|do i have|did i use|my resume)\b", follow_up))
+        course_question = re.search(r"\b(?:course|training|certificate)\b.{0,90}\bas (?:work|professional) experience\b", follow_up)
+        unsupported_claim = (re.search(r"\b(?:add|claim|say|state)\b", follow_up) and
+                             re.search(r"\b(?:although|even though) i (?:haven['’]t|have not|never|didn['’]t|did not) "
+                                       r"(?:used?|work(?:ed)?|built|build|done|do)\b", follow_up))
         if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
             result.answer = "Okay. Ask me when you want to start another change."
-        elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)(?: (?:it|that|the (?:edit|change|draft|preview)))?", follow_up):
+        elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)"
+                          r"(?: (?:it|that|(?:the|this|that) (?:edit|change|draft|preview)))?", follow_up):
             result.review = previous is not None
             result.answer = ("Open the preview and choose Apply edit to save this change." if previous else
                              "Choose a draft from the conversation or ask for a fresh edit.")
         elif previous and re.fullmatch(r"why(?: (?:this|that)(?: change| edit| wording)?)?", follow_up):
             result.review = True
             result.answer = previous["reason"]
+        elif course_question:
+            result.answer = "List the course under Training. If you built something during the course, describe what you did under Projects."
+        elif wants_edit and unsupported_claim:
+            result.answer = "Use evidence from work or practice you actually did. Tell me what you did and I can help phrase it."
         elif asks_research and not company:
             result.answer = "Which company should I research?"
             result.clarification = "company"
@@ -913,7 +966,8 @@ class ResumeCoach:
             result.answer = "Paste the job description to compare this resume with the role."
             result.clarification = "jd"
         elif matches and not wants_edit:
-            result.answer += match_reply(matches, highlight=follow_up == "what should i highlight")
+            result.answer += match_reply(matches, highlight=follow_up == "what should i highlight",
+                                         selection=bool(SELECTION_QUESTION.search(message)))
         elif not wants_edit:
             if not result.answer:
                 if summary or skill_question:
@@ -930,13 +984,19 @@ class ResumeCoach:
                         r"(?:hi|hello|hey)(?: there)?|namaste|thanks|thank you|ok(?:ay)?|yes|no|hmm|haan|"
                         r"(?:kuch bhi )?samajh nahi aaya|i(?: am|'m) confused", follow_up,
                     )
-        elif (concise_experience and not new_fact and (experience := choose_section("experience", current)) is not None
-              and section in (None, experience) and (shortened := shorten_bullets(current[experience]["text"]))):
+        elif concise_experience and not new_fact and (experience := choose_section("experience", current)) is not None and section in (None, experience):
             agents.append("Section Enhancement")
             result.section = experience
-            result.draft, count, result.focus = shortened
-            unit = "bullet" if count == 1 else "bullets"
-            result.answer += f"I shortened {count} {unit} in Experience. Review the wording before applying it."
+            text = current[experience]["text"]
+            if shortened := shorten_bullets(text):
+                result.draft, count, result.focus = shortened
+                unit = "bullet" if count == 1 else "bullets"
+                saved = word_count(text) - word_count(result.draft.after)
+                result.answer += f"I shortened {count} {unit} in Experience by {saved} words. Review the proposed wording."
+            elif any(BULLET.match(line) and word_count(line) > 18 for line in text.splitlines()):
+                result.answer += "Which detail can I trim? Pick a bullet and tell me what you want to keep."
+            else:
+                result.answer += "These bullets are already compact. Name a bullet if you want different wording."
         else:
             if section is None:
                 section = choose_section(message, current)
@@ -963,8 +1023,12 @@ class ResumeCoach:
                 if number is not None:
                     focus = targets[number - 1] if 1 <= number <= len(targets) else -1
                 wording = requested_wording(lines[focus], message) if 0 <= focus < len(lines) and number is not None else None
+                opening = re.search(r"\bstart(?: [^.!?]{1,40})? with (\w+)\b", message, re.I)
                 if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
+                elif (concise_request and not (wording or opening or new_fact) and word_count(lines[focus]) <= 12
+                      and not meaningfully_shorter(lines[focus], concise_line(lines[focus]))):
+                    result.answer += "This bullet is already compact. Name a detail to emphasize or choose another bullet."
                 elif not wording and re.search(r"\b(quantif\w*|metrics?|numbers?|more senior|ownership)\b", message, re.I) and not facts and not re.search(r"\d", lines[focus]):
                     result.answer += "Which part did you own, and what impact did you actually measure? Add only facts you can confirm."
                     result.needs_fact = True
@@ -991,7 +1055,6 @@ class ResumeCoach:
                     try:
                         statement = confirmed_statement(new_fact)
                         wording_edit = wording or requested_wording(lines[focus], message)
-                        opening = re.search(r"\bstart(?: [^.!?]{1,40})? with (\w+)\b", message, re.I)
                         if opening and not wording_edit:
                             action_edit = action_first(lines[focus])
                             if action_edit and words(action_edit.after)[0] == opening[1].casefold():
@@ -1010,6 +1073,8 @@ class ResumeCoach:
                             rewrite = wording_edit
                         elif evidence_edit is not None:
                             rewrite = evidence_edit
+                        elif concise_request and meaningfully_shorter(lines[focus], shorter := concise_line(lines[focus])):
+                            rewrite = Rewrite(after=BULLET.sub("", shorter, count=1), reason="Removed filler and kept the original evidence.")
                         else:
                             metrics["model_calls"] += 1
                             rewrite = self.model(
@@ -1034,11 +1099,14 @@ class ResumeCoach:
                         reordered = action_first(source)
                         if reordered and claim_signature(draft.after) == claim_signature(reordered.after):
                             equivalent = True
+                        concise_equivalent = concise_request and claim_signature(draft.after) == claim_signature(concise_line(source))
                         valid = (draft.after and len(draft.after.splitlines()) == 1 and
-                                 (adds_confirmation or skills is not None or equivalent) and
+                                 (adds_confirmation or skills is not None or equivalent or concise_equivalent) and
                                  verify_draft(draft, facts) and
                                  all(includes(draft.after, fact) for fact in required_facts) and
                                  not any(includes(draft.after, term) for term in missing))
+                        if concise_request and not (opening or wording_edit or adds_confirmation) and not meaningfully_shorter(lines[focus], draft.after):
+                            valid = False
                         if valid:
                             marker = BULLET.match(lines[focus])
                             lines[focus] = marker[0] + BULLET.sub("", draft.after, count=1) if marker else draft.after
