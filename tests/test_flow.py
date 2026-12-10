@@ -286,6 +286,55 @@ def test_apply_selected_changes_and_download_saved_versions(browser):
         assert other.get(f"{path}/download/docx").status_code == 404
 
 
+def test_one_page_pdf_download_preserves_saved_edits_and_all_content(browser):
+    bullets = [
+        f"- Verified batch {index:02d} against the release checklist, reconciled test results with service logs, and reported gaps."
+        for index in range(1, 37)
+    ]
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((36, 38), "Alex Sample", fontsize=16)
+        page.insert_text((36, 65), "Experience", fontsize=12, fontname="hebo")
+        for index, bullet in enumerate(bullets):
+            page.insert_text((36, 85 + index * 17), bullet, fontsize=8.5)
+        upload_response = browser.post("/resumes", files={"file": ("dense.pdf", pdf.tobytes())})
+
+    assert upload_response.status_code == 303
+    path = upload_response.headers["location"]
+    after = "\n".join([bullets[0].replace("Verified", "Reviewed"), *bullets[1:]])
+    change = browser.post(path + "/preview", data={"base": 1, "section": 1, "text": after})
+    assert browser.post(change.headers["location"] + "/apply").status_code == 303
+
+    for version, opening in ((1, "Verified"), (2, "Reviewed")):
+        exported = browser.get(f"{path}/download/pdf?version={version}")
+        with pymupdf.open(stream=exported.content, filetype="pdf") as pdf:
+            assert len(pdf) == 1
+            text = " ".join(pdf[0].get_text(flags=pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_PRESERVE_LIGATURES).split())
+        assert f"{opening} batch 01" in text
+        assert all(bullet[2:] in text for bullet in bullets[1:])
+    word = Document(BytesIO(browser.get(f"{path}/download/docx?version=2").content))
+    assert word.styles["Normal"].font.size.pt == 9.5
+    assert word.styles["Normal"].paragraph_format.line_spacing.pt == 11
+    assert [paragraph.text for paragraph in word.paragraphs[-36:]] == [
+        line.removeprefix("- ") for line in after.splitlines()
+    ]
+
+
+def test_resume_export_allows_overflow_when_one_page_is_too_small():
+    from resume_export import resume_pdf
+
+    lines = [
+        f"- Reconciled inventory batch {index:03d} with the intake sheet and verified the shipment records."
+        for index in range(1, 110)
+    ]
+    output = resume_pdf([{"title": "Experience", "text": "\n".join(lines)}], prefer_one_page=True)
+    with pymupdf.open(stream=output, filetype="pdf") as pdf:
+        assert len(pdf) > 1
+        flags = pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_PRESERVE_LIGATURES
+        text = " ".join(" ".join(page.get_text(flags=flags) for page in pdf).split())
+    assert all(line[2:] in text for line in lines)
+
+
 def test_apply_retry_returns_the_same_saved_version(browser):
     path = upload(browser)
     proposal = preview(browser, path)

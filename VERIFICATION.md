@@ -25,6 +25,8 @@ Run `python -m pytest -q` with the Firestore emulator running. The public [CI wo
 | Compare unrelated tenure, an upper bound, or a learning goal | An unrelated role and a future goal earn no direct credit. An upper bound provides partial support only when the activity matches. |
 | Compare grouped requirements or a posting with no headings | One complete alternative satisfies an or group. The position title and preferred qualifications stay outside the score. |
 | Change the target or resume with a preview open | Apply asks for a fresh preview. Retrying an applied proposal keeps the saved version. |
+| Upload a PDF with a programming-language row inside Technical Skills | The row stays in Technical Skills. A separate spoken Languages section keeps its own heading. |
+| Download a dense one-page PDF upload after an edit | A compact layout retains all saved text on one page when it fits. Content that needs more space continues on later pages. |
 
 Tests use controlled provider replies for cases such as timeouts and rejected drafts. The browser walkthrough separately exercises a local chat model, the Firestore emulator, live company guidance, and the exported documents. It uses fictional resumes.
 

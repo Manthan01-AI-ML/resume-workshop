@@ -15,6 +15,45 @@ def image_of(text, width=500, height=280):
         return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
 
 
+@pytest.mark.parametrize(("label_font", "row_gap", "next_section"), [
+    ("hebo", 13, False),
+    ("hebo", 21, False),
+    ("helv", 13, False),
+    ("hebo", 13, True),
+])
+def test_programming_language_row_stays_in_technical_skills(label_font, row_gap, next_section):
+    skill_rows = [
+        ("Languages", "TypeScript, Python, SQL"),
+        ("Backend", "FastAPI, Node.js, REST APIs"),
+        ("Databases", "PostgreSQL, Redis"),
+        ("Frontend", "React, CSS"),
+        ("Cloud & DevOps", "AWS, Docker"),
+        ("Testing & Tools", "Jest, Playwright"),
+    ]
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((40, 45), "Alex Sample", fontsize=15)
+        page.insert_text((40, 70), "TECHNICAL SKILLS", fontsize=12, fontname="hebo")
+        for position, (label, items) in enumerate(skill_rows):
+            y = 90 + position * row_gap
+            page.insert_text((40, y), label, fontsize=9, fontname=label_font)
+            page.insert_text((114, y), items, fontsize=9)
+        heading_y = 90 + (len(skill_rows) - 1) * row_gap + 43
+        page.insert_text((40, heading_y), "LANGUAGES", fontsize=12, fontname="hebo")
+        page.insert_text((40, heading_y + 15), "English (fluent), Hindi (native)", fontsize=10)
+        if next_section:
+            page.insert_text((40, heading_y + 40), "EXPERIENCE", fontsize=12, fontname="hebo")
+            page.insert_text((40, heading_y + 55), "Developed inventory forms using FastAPI.", fontsize=10)
+        sections = parse_resume("skills.pdf", pdf.tobytes())
+
+    headings = ["Resume details", "TECHNICAL SKILLS", "LANGUAGES"]
+    if next_section:
+        headings.append("EXPERIENCE")
+    assert [section["title"] for section in sections] == headings
+    assert sections[1]["text"].splitlines() == [f"{label}: {items}" for label, items in skill_rows]
+    assert sections[2]["text"] == "English (fluent), Hindi (native)"
+
+
 def test_digital_header_and_scanned_body_are_both_kept():
     with pymupdf.open() as pdf:
         page = pdf.new_page()

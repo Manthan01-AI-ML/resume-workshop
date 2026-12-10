@@ -236,15 +236,16 @@ def create_app(db=None, coach=None):
         resume, state = access
         selected = state["active"] if version is None else version
         sections = saved_sections(resume, selected, state["active"])
-        if extension == "pdf":
-            try:
-                content = run_pdf_job(resume_pdf, sections)
-            except ScanUnavailable as error:
-                raise HTTPException(503, "PDF processing is busy. Retry the download in a moment.") from error
-            media_type = "application/pdf"
-        else:
-            content = resume_docx(sections)
-            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        prefer_one_page = state.get("import_details", {}).get("page_count") == 1
+        render, media_type = (
+            (resume_pdf, "application/pdf") if extension == "pdf" else
+            (resume_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        )
+        try:
+            content = (run_pdf_job(render, sections, prefer_one_page)
+                       if extension == "pdf" or prefer_one_page else render(sections))
+        except ScanUnavailable as error:
+            raise HTTPException(503, "PDF processing is busy. Retry the download in a moment.") from error
         name = re.sub(r"[^A-Za-z0-9._ -]", "-", Path(state["filename"]).stem).strip(" .-") or "resume"
         return Response(content, media_type=media_type, headers={
             "Content-Disposition": f'attachment; filename="{name}-v{selected}.{extension}"',

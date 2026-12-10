@@ -56,6 +56,8 @@ The workshop can import documents, score a match, and handle common edits withou
 
 For your own resume, upload a PDF or DOCX and paste the posting in **Add a job description**. Open chat without a posting if you only want to work on wording. Scanned pages use English OCR. Check the import receipt before editing.
 
+Exports use the workshop's editable layout. Single-page PDF uploads can use a more compact layout when the saved text fits on one page. Longer content flows across pages.
+
 ## How it works
 
 | Part | Implementation |

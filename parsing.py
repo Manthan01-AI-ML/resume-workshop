@@ -95,15 +95,64 @@ def join_bullet_wraps(lines):
     return "\n".join(rows)
 
 
+SKILL_LABELS = {
+    "languages", "programming languages", "frontend", "front end", "backend", "back end",
+    "databases", "cloud", "cloud & devops", "devops", "testing", "testing & tools", "tools",
+    "frameworks", "platforms", "libraries", "infrastructure",
+}
+
+
+def skill_table(blocks):
+    baselines = {}
+    for block in blocks:
+        for line in block["lines"]:
+            spans = line["spans"]
+            if spans:
+                baselines.setdefault(round(spans[0]["origin"][1]), []).append(spans)
+    if len(baselines) < 2:
+        return ""
+    rows, columns = [], []
+    for _, lines in sorted(baselines.items()):
+        lines.sort(key=lambda line: line[0]["origin"][0])
+        spans = [span for line in lines for span in line]
+        ink = [(index, span) for index, span in enumerate(spans) if span["text"].strip()]
+        for (_, left), (split, right) in pairwise(ink):
+            bold_label = bool(left["flags"] & pymupdf.TEXT_FONT_BOLD and not right["flags"] & pymupdf.TEXT_FONT_BOLD)
+            separated = right["origin"][0] - left["bbox"][2] >= 5
+            if not (bold_label or separated):
+                continue
+            prefix = "".join(span["text"] for span in spans[:split]).strip()
+            label = prefix.rstrip(":")
+            if not (bold_label or prefix.endswith(":") or label.casefold() in SKILL_LABELS):
+                continue
+            if len(label) > 35 or BULLET.match(label):
+                return ""
+            value = "".join(span["text"] for span in spans[split:]).strip()
+            rows.append(f"{label}: {value}")
+            columns.append(right["origin"][0])
+            break
+        else:
+            rows.extend("".join(span["text"] for span in line).strip() for line in lines)
+    return "\n".join(rows) if len(columns) > 1 and max(columns) - min(columns) <= 8 else ""
+
+
 def skill_rows(page, blocks):
     midpoint = page.rect.width / 2
+    numbers = {block[5] for block in blocks}
     spanning = {block[5] for block in blocks if block[0] < midpoint < block[2]}
-    if not spanning:
+    if not numbers:
         return blocks
     flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    body = [block for block in page.get_text("dict", flags=flags)["blocks"] if block["number"] in numbers]
+    if table := skill_table(body):
+        return [(*blocks[0][:4], table)]
     split = {}
-    for block in page.get_text("dict", flags=flags)["blocks"]:
-        if block["number"] not in spanning:
+    for block in body:
+        number = block["number"]
+        if table := skill_table([block]):
+            split[number] = [(*block["bbox"], table)]
+            continue
+        if number not in spanning:
             continue
         rows = [(*line["bbox"], "".join(span["text"] for span in line["spans"])) for line in block["lines"]]
         if (any(row[2] <= midpoint for row in rows)
@@ -283,6 +332,7 @@ def pdf_text(data, details):
                 raise ResumeImportError("This PDF is locked. Upload an unlocked copy.")
             if not 1 <= len(document) <= 20:
                 raise ResumeImportError("Upload a PDF with 1 to 20 pages.")
+            details["page_count"] = len(document)
             pages = []
             first_header = []
             length = 0
