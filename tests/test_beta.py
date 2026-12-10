@@ -348,6 +348,48 @@ def test_matching_falls_back_to_labeled_exact_evidence_when_embeddings_fail():
     assert [row["status"] for row in result.matches] == ["Supported", "Evidence missing"]
 
 
+@pytest.mark.parametrize("last_bullet", [
+    "- Trained eight care coordinators.",
+    "- Documented the rollout schedule.",
+])
+def test_combined_request_targets_a_named_experience_bullet(last_bullet):
+    from agents import ResumeCoach
+
+    coach = ResumeCoach(embed=None, search=lambda company, role: [{"title": "Hiring guidance", "text": "Be specific."}])
+    before = ("- Developed Python scripts to automate deployment checks.\n"
+              "- Supported a FastAPI rollout by reviewing logs.\n" + last_bullet)
+    sections = [{"title": "Experience", "text": before}]
+    result, metrics = coach.respond(
+        "Research Google and tailor my experience to this JD. Start the rollout bullet with Reviewed.",
+        "Google", "Python\nFastAPI\nKubernetes", 0, sections, sections, {}, None, [],
+    )
+    assert result.agents == ["Company Research & Optimization", "Job Description Matching", "Section Enhancement"]
+    assert metrics["model_calls"] == 0
+    if "rollout" in last_bullet:
+        assert result.draft is None
+        assert "Which bullet" in result.answer
+    else:
+        assert result.draft.after == before.replace(
+            "Supported a FastAPI rollout by reviewing logs.", "Reviewed logs to support a FastAPI rollout.",
+        )
+
+
+def test_named_bullet_edit_does_not_use_the_first_compatible_bullet():
+    from agents import ResumeCoach
+
+    coach = ResumeCoach(embed=None)
+    before = ("- Supported a billing audit by reviewing invoices.\n"
+              "- Supported a FastAPI rollout by reviewing logs.")
+    sections = [{"title": "Experience", "text": before}]
+    result, _ = coach.respond(
+        "Edit the FastAPI rollout bullet in my Experience. Start with Reviewed.",
+        "", "Python\nFastAPI", 0, sections, sections, {}, None, [],
+    )
+    assert result.draft.after == before.replace(
+        "Supported a FastAPI rollout by reviewing logs.", "Reviewed logs to support a FastAPI rollout.",
+    )
+
+
 @pytest.mark.parametrize("requirement,resume,expected", [
     ("Hands-on experience with dbt", "Built dbt models for revenue reporting.", "Supported"),
     ("Python 3.11+", "Used Python 3.10 in production.", "Partial"),

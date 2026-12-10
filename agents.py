@@ -56,6 +56,7 @@ class Turn:
     section: int | None = None
     needs_intent: bool = False
     evidence: list = field(default_factory=list)
+    match_note: str = ""
 
 
 def verify_draft(draft, facts):
@@ -736,6 +737,11 @@ LEAD_REQUEST = re.compile(
 )
 
 
+def bullet_topic_terms(text):
+    terms = set(normalized(text).split()) - MATCH_FILLER - {"bullet", "line", "contribution", "my", "this", "that"}
+    return {word.removesuffix("ing") if len(word) > 6 else word.removesuffix("s") for word in terms}
+
+
 def lead_with(text, target, title):
     lines = text.splitlines()
     bullets = [i for i, line in enumerate(lines) if BULLET.match(line)]
@@ -743,13 +749,8 @@ def lead_with(text, target, title):
     if number is not None:
         choices = bullets[number - 1:number] if number > 0 else []
     else:
-        def topic_terms(line):
-            terms = {word for word in normalized(line).split()
-                     if word not in MATCH_FILLER | {"bullet", "line", "contribution"}}
-            return {word.removesuffix("ing") if len(word) > 6 else word.removesuffix("s") for word in terms}
-
-        query = topic_terms(target)
-        overlap = {i: len(query & topic_terms(lines[i])) for i in bullets}
+        query = bullet_topic_terms(target)
+        overlap = {i: len(query & bullet_topic_terms(lines[i])) for i in bullets}
         best = max(overlap.values(), default=0)
         choices = [i for i, count in overlap.items() if count == best and best]
     if len(choices) != 1:
@@ -1040,17 +1041,21 @@ class ResumeCoach:
             agents.append("Company Research & Optimization")
         if wants_match and jd:
             agents.append("Job Description Matching")
-        result = Turn(error, agents, sources, matches, score)
+        result = Turn(error, agents, sources, matches, score, match_note=error)
         follow_up = message.casefold().rstrip(".!?").strip()
         refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier|(?:can you )?trim (?:it|this)(?: down)?|"
                                        r"(?:yeh?|isko|ise)(?: thoda)? (?:chhota|short) (?:kar do|karo))(?:,? please)?", follow_up))
         concise_experience = re.fullmatch(r"(?:please )?(?:make (?:my |the )?experience (?:bullets|section) (?:more concise|shorter)|"
                                          r"(?:shorten|condense) (?:my |the )?experience (?:bullets|section))", follow_up)
         concise_request = bool(re.search(r"\b(?:concise|short|shorten|shorter|condense|trim|chhota)\b", follow_up))
-        opening = re.search(r"\bstart(?: [^.!?]{1,40})? with ['\"]?(\w+)\b", follow_up)
+        opening = re.search(r"\bstart(?: (?P<target>[^.!?]{1,40}?))? with ['\"]?(?P<verb>\w+)\b", follow_up)
+        named_bullet = re.search(
+            r"\b(?:edit|rewrite|rephrase|shorten|trim|revise|polish|change|update) ([^.!?]{1,70}?) (?:bullet|line)\b",
+            follow_up,
+        ) if opening else None
         named = re.search(r"\b(?:use|try|replace ['\"]?\w+['\"]? with) ['\"]?(\w+)['\"]?"
                           r"(?:\s*(?:,|\band\b|\bor\b)\s*['\"]?(\w+))?", follow_up)
-        requested_verb = opening[1] if opening and opening[1] in ACTION_VERBS else None
+        requested_verb = opening["verb"] if opening and opening["verb"] in ACTION_VERBS else None
         if requested_verb is None and named and named[1] in ACTION_VERBS and named[2] not in ACTION_VERBS:
             requested_verb = named[1]
         verb_request = bool(requested_verb or (named and named[1] in ACTION_VERBS and named[2] in ACTION_VERBS) or re.search(
@@ -1209,8 +1214,17 @@ class ResumeCoach:
                 known = (original[section]["text"] if section < len(original) else "").splitlines()
                 focus = previous.get("focus", targets[0]) if using_preview else targets[0]
                 number = requested_bullet(message, current[section]["title"])
+                topic = (opening["target"] if opening else None) or (named_bullet[1] if named_bullet else "")
+                topic_terms = bullet_topic_terms(topic)
                 if number is not None:
                     focus = targets[number - 1] if 1 <= number <= len(targets) else -1
+                elif topic_terms:
+                    named_targets = [i for i in targets if topic_terms <= bullet_topic_terms(lines[i])]
+                    if len(named_targets) != 1:
+                        result.answer += "Which bullet should I edit? Give me its number and the change you want."
+                        return result, metrics
+                    focus = named_targets[0]
+                explicit_target = number is not None or bool(topic_terms)
                 wording = requested_wording(lines[focus], message) if 0 <= focus < len(lines) and number is not None else None
                 if not 0 <= focus < len(lines):
                     result.answer += "I could not find that bullet. Choose one in the current section."
@@ -1222,12 +1236,12 @@ class ResumeCoach:
                     result.needs_fact = True
                 else:
                     matching_lines = set()
-                    if matches and not using_preview and number is None:
+                    if matches and not using_preview and not explicit_target:
                         matching_lines = {line for item in matches if item["status"] == "Supported"
                                           for line in item["evidence"].splitlines()}
                         focus = next((i for i in targets if lines[i] in matching_lines), focus)
                     evidence_edit = None
-                    if not using_preview and not new_fact and number is None:
+                    if not using_preview and not new_fact and not explicit_target:
                         if lines[focus] in matching_lines and re.search(r"\b(?:match|align|tailor|optimi[sz]e)\b", message, re.I):
                             evidence_edit = action_first(lines[focus])
                             if evidence_edit:
@@ -1246,7 +1260,7 @@ class ResumeCoach:
                         wording_edit = wording or requested_wording(lines[focus], message)
                         if opening and not wording_edit:
                             action_edit = action_first(lines[focus])
-                            if action_edit and words(action_edit.after)[0] == opening[1].casefold():
+                            if action_edit and words(action_edit.after)[0] == opening["verb"]:
                                 wording_edit = action_edit
                         if verb_request and not wording_edit and not new_fact:
                             revised = strengthen_opening(lines[focus], requested_verb)
@@ -1316,7 +1330,7 @@ class ResumeCoach:
                         if valid:
                             marker = BULLET.match(lines[focus])
                             lines[focus] = marker[0] + BULLET.sub("", draft.after, count=1) if marker else draft.after
-                            if matches and not using_preview and number is None and focus:
+                            if matches and not using_preview and not explicit_target and focus:
                                 first = focus if marked else 0
                                 while first > 0 and BULLET.match(lines[first - 1]):
                                     first -= 1

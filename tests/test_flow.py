@@ -83,6 +83,24 @@ def test_company_only_chat_is_available_after_upload(browser):
     assert 'id="message"' in browser.get(f"{path}?chat=1").text
 
 
+def test_job_match_shows_exact_evidence_notice_on_first_compare():
+    from agents import ResumeCoach
+
+    def unavailable(_texts):
+        raise OSError("Embedding model unavailable")
+
+    app = create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(embed=unavailable))
+    with TestClient(app, follow_redirects=False) as client:
+        path = client.post("/resumes/sample").headers["location"]
+        response = client.post(f"{path}/chat", data={
+            "job_setup": "true", "message": "Check job match", "jd": "FastAPI\nPython\nKubernetes",
+        })
+        assert response.status_code == 303
+        match_panel = client.get(path).text.split('id="job-match"', 1)[1].split("</section>", 1)[0]
+        assert "67%</strong> JD evidence coverage" in match_panel
+        assert "Showing exact evidence only." in match_panel
+
+
 def test_headingless_posting_from_chat_scores_only_requirements(browser):
     path = upload(browser)
     posting = ("Customer Success Engineer\nAbout us\nWe build customer support software.\n"

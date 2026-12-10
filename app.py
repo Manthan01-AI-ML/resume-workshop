@@ -65,9 +65,9 @@ def recent_turns(resume, count=18):
     return [snapshot.to_dict() for snapshot in query.stream()]
 
 
-def match_snapshot(revision, company, matches, score):
+def match_snapshot(revision, company, matches, score, note):
     return {"job_revision": revision, "company": company, "score": score, "rubric": MATCH_RUBRIC,
-            "matches": [{**row, "evidence": row["evidence"][:1000]} for row in matches]}
+            "matches": [{**row, "evidence": row["evidence"][:1000]} for row in matches], "note": note.strip()}
 
 
 async def submitted_target_fields(request: Request):
@@ -200,12 +200,10 @@ def create_app(db=None, coach=None):
         if not state.get("jd") or (job_match and job_match.get("job_revision", 0) != state.get("job_revision", 0)):
             job_match = None
         if selected == current and job_match and (job_match.get("evidence_stale")
-                                                  or job_match.get("rubric") != MATCH_RUBRIC):
+                                                  or job_match.get("rubric") != MATCH_RUBRIC or "note" not in job_match):
             evidence = version_evidence(resume, current, saved)
             rows, score, note = coach.score(state["jd"], evidence, [])
-            job_match = match_snapshot(state.get("job_revision", 0), state.get("company", ""), rows, score)
-            if note:
-                job_match["note"] = note.strip()
+            job_match = match_snapshot(state.get("job_revision", 0), state.get("company", ""), rows, score, note)
             refresh_match(db.transaction(), resume, state, job_match)
         if job_match and job_match.get("score") is None:
             job_match = None
@@ -385,7 +383,7 @@ def create_app(db=None, coach=None):
                                     job_input={"jd": jd, "company": company or ""})
         if result.section is not None:
             selected = result.section
-        match = match_snapshot(revision, state.get("company", ""), result.matches, result.score)
+        match = match_snapshot(revision, state.get("company", ""), result.matches, result.score, result.match_note)
         data = {
             "message": message, "answer": result.answer, "agents": result.agents,
             "sources": result.sources, **match, "base": base,

@@ -4,7 +4,7 @@ Compare a PDF or Word resume with a job description, ask what supports the match
 
 ## Run locally
 
-You need Git, Python 3.12, Node.js 24, and Java 21. Run the following commands from the repository root after cloning.
+You need Git, Python 3.12, Node.js 24, and Java 21. Start in the directory where you want the clone.
 
 **Terminal 1 — Install dependencies and start Firestore**
 
@@ -16,7 +16,7 @@ python -m venv .venv
 npx.cmd --yes firebase-tools@15.38.1 emulators:start --only firestore --project demo-careerflow
 ```
 
-Keep the emulator running on port `8793`. On macOS or Linux, use `python3.12` to create the virtual environment, `.venv/bin/python` to run Python, and `npx` in place of `npx.cmd`.
+Keep the emulator running on port `8793`. Open Terminal 2 in the cloned `resume-workshop` directory. On macOS or Linux, use `python3.12` to create the virtual environment, `.venv/bin/python` to run Python, and `npx` in place of `npx.cmd`.
 
 **Terminal 2 — Start the workshop**
 
@@ -28,7 +28,7 @@ $env:GOOGLE_CLOUD_PROJECT = 'demo-careerflow'
 
 For macOS or Linux, use `export FIRESTORE_EMULATOR_HOST=127.0.0.1:8793`, `export GOOGLE_CLOUD_PROJECT=demo-careerflow`, and run the same Uvicorn command with `.venv/bin/python`.
 
-Open [localhost:8794](http://127.0.0.1:8794/) and choose **Try sample resume**. The first comparison downloads and caches the BGE embedding model. Exact comparisons still work if that download is unavailable.
+Open [localhost:8794](http://127.0.0.1:8794/) and choose **Try sample resume**. The first comparison downloads and caches the BGE embedding model. If the download is unavailable, the match panel shows that it used exact evidence only.
 
 ### Enable model-assisted chat
 
