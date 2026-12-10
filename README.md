@@ -77,4 +77,4 @@ GitHub Actions runs this suite against a fresh Firestore emulator on pushes and 
 
 ## Responsible use of AI
 
-Codex generated and edited the implementation, tests, documentation and demo assets. See [Responsible use of AI](RESPONSIBLE_AI.md) for the division of work, runtime safeguards and the scope of the accompanying chat trace.
+See [Responsible use of AI](RESPONSIBLE_AI.md) for development assistance, runtime safeguards, and the scope of the accompanying chat trace.

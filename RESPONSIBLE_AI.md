@@ -12,7 +12,7 @@ Examples of requests I made during development:
 
 ## Development tools
 
-I used Codex for implementation suggestions, code generation and revisions, debugging, and test and documentation support. The demo uses a synthetic resume and synthesized narration.
+I made the project decisions and reviewed the results. I used an AI coding assistant to discuss implementation choices, draft and revise code, debug issues, and prepare tests and documentation. The demo uses a synthetic resume and synthesized narration.
 
 ## AI in the app
 
