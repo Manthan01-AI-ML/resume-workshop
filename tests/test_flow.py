@@ -558,6 +558,45 @@ def test_pdf_page_limit(pages, error):
         assert parse_resume("long.PDF", data)[-1]["text"] == "Worked on project 20 with Python."
 
 
+@pytest.mark.parametrize("first_page_only", [False, True])
+def test_docx_reads_contact_table_from_active_first_page_header(first_page_only):
+    from parsing import parse_resume
+
+    document = Document()
+    section = document.sections[0]
+    section.different_first_page_header_footer = first_page_only
+    if first_page_only:
+        section.header.paragraphs[0].text = "Later page notice"
+    active = section.first_page_header if first_page_only else section.header
+    table = active.add_table(rows=1, cols=2, width=section.page_width)
+    table.cell(0, 0).text = "Sage Avery"
+    table.cell(0, 1).text = "sage@example.org"
+    if first_page_only:
+        document.add_paragraph("Sage Avery")
+    document.add_heading("Experience", 1)
+    document.add_paragraph("Managed intake schedules for 12 clinics.")
+    payload = BytesIO()
+    document.save(payload)
+    assert parse_resume("clinic.docx", payload.getvalue()) == [
+        {"title": "Resume details", "text": "Sage Avery\nsage@example.org"},
+        {"title": "Experience", "text": "Managed intake schedules for 12 clinics."},
+    ]
+
+
+def test_docx_contact_only_header_keeps_body_name_first():
+    from parsing import parse_resume
+
+    document = Document()
+    document.sections[0].header.paragraphs[0].text = "sage@example.org"
+    document.add_paragraph("Sage Avery")
+    document.add_heading("Experience", 1)
+    document.add_paragraph("Managed clinic schedules.")
+    payload = BytesIO()
+    document.save(payload)
+    sections = parse_resume("clinic.docx", payload.getvalue())
+    assert sections[0] == {"title": "Resume details", "text": "Sage Avery\nsage@example.org"}
+
+
 def test_docx_preserves_merged_table_order_and_unicode():
     from parsing import parse_resume
 

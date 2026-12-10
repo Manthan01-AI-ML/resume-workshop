@@ -424,6 +424,28 @@ def word_lines(container):
             yield f"• {text}" if is_list and not BULLET.match(text) else text
 
 
+def include_docx_letterhead(document, first_page):
+    if not document.sections:
+        return first_page
+    section = document.sections[0]
+    header = section.first_page_header if section.different_first_page_header_footer else section.header
+    if header.is_linked_to_previous:
+        return first_page
+    letterhead = list(word_lines(header))
+    contact_types = {"Email", "Phone", "Website", "LinkedIn", "GitHub"}
+    if not any(contact_label(line) in contact_types for line in letterhead):
+        return first_page
+
+    lines = first_page.splitlines()
+    start = next((i for i, line in enumerate(lines) if section_kind(line)), min(1, len(lines)))
+    identity = lines[:start]
+    if contact_label(letterhead[0]) in contact_types:
+        details = [*identity, *(line for line in letterhead if line not in identity)]
+    else:
+        details = [*letterhead, *(line for line in identity if line not in letterhead)]
+    return "\n".join([*details, *lines[start:]])
+
+
 def docx_text(data):
     try:
         with ZipFile(BytesIO(data)) as archive:
@@ -431,8 +453,10 @@ def docx_text(data):
                 raise ResumeImportError("This file is not a supported DOCX.")
             if sum(file.file_size for file in archive.infolist()) > 24 * 1024 * 1024:
                 raise ResumeImportError("This DOCX is too large when opened.")
-        first, *later = "\n".join(word_lines(Document(BytesIO(data)))).split("\f")
+        document = Document(BytesIO(data))
+        first, *later = "\n".join(word_lines(document)).split("\f")
         header = [line.strip() for line in first.splitlines() if line.strip()][:2]
+        first = include_docx_letterhead(document, first)
         return "\n".join([first, *(repeated_page_header(page, header) for page in later)])
     except ResumeImportError:
         raise
