@@ -54,6 +54,41 @@ def test_upload_preview_apply_reload(browser, extension):
     assert "Supported a FastAPI rollout." in browser.get(f"{path}?version=1").text
 
 
+def test_job_match_unlocks_chat_and_is_kept_after_apply(browser):
+    path = upload(browser)
+    page = browser.get(path).text
+    assert 'id="jd"' in page and 'id="message"' not in page
+
+    response = browser.post(f"{path}/chat", data={
+        "job_setup": "true", "message": "Check job match", "jd": "Required Qualifications\n- Garden planning",
+    })
+    assert response.headers["location"] == f"{path}#job-match"
+    page = browser.get(path).text
+    assert page.index("0%</strong> JD evidence coverage") < page.index('id="message"')
+    assert 'href="#conversation">Continue to chat' in page
+    assert 'name="message" value="Why would they select me?"' in page
+    assert 'name="message" value="What are the gaps?"' in page
+    assert 'name="message" value="Make my Experience bullets more concise."' in page
+
+    proposal = preview(browser, path)
+    assert browser.post(f"{proposal}/apply").status_code == 303
+    reloaded = browser.get(path).text
+    assert "Version 2 · Current" in reloaded
+    assert "0%</strong> JD evidence coverage" in reloaded and 'id="message"' in reloaded
+
+
+@pytest.mark.parametrize("jd", ["  ", "Preferred Qualifications\n- Docker"])
+def test_job_setup_keeps_an_existing_match_when_the_new_jd_is_invalid(browser, jd):
+    path = upload(browser)
+    form = {"job_setup": "true", "message": "Check job match", "jd": "Required Qualifications\n- Python"}
+    assert browser.post(f"{path}/chat", data=form).status_code == 303
+    proposal = preview(browser, path)
+    invalid = browser.post(f"{path}/chat", data={**form, "jd": jd})
+    assert invalid.status_code == 422 and 'id="job-error"' in invalid.text
+    assert "100%</strong> JD evidence coverage" in browser.get(path).text
+    assert browser.post(f"{proposal}/apply").status_code == 303
+
+
 def test_stale_proposal_cannot_overwrite_a_newer_version(browser):
     path = upload(browser)
     first = preview(browser, path)

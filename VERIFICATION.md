@@ -4,7 +4,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 
 | Check | Result |
 | --- | --- |
-| Automated tests | 282 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
+| Automated tests | 291 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
 | Resume extraction | 347 Chrome checks passed across 12 labeled PDF and DOCX uploads and the manual edit flow. Fixtures included two-column, mixed, scanned, and rotated PDFs. |
 | Import recovery | 18 of 18 browser cases passed, including locked, blank, corrupt, and oversized files. |
 | Real resume | Desktop and mobile showed three jobs, two qualifications, five skill groups, and three projects in the correct sections. |
@@ -22,6 +22,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 | Unfamiliar questions could land on the generic help message or be mistaken for an edit. | Route clear phrases directly. For unfamiliar wording, classify into a supported action or clarify. An inferred edit asks a question. Chrome passed 12 turns with the local model, including English and Hinglish phrasing and an explicit Apply. |
 | A rewrite could claim a teammate's work or introduce an unsupported metric. | Check who did the work and preserve the source qualifiers. Ask for confirmation when a missing fact matters. |
 | A preview can become stale when the resume or JD changes. | Check the active resume version and job revision before Apply. Retrying the same proposal returns the existing save. |
+| New uploads opened chat before the candidate had chosen a target job. | Ask for the JD on upload, show evidence coverage, then offer one-tap follow-ups. Invalid postings keep the previous match and any pending edits. |
 
 ## Live chat simulations
 
@@ -32,6 +33,8 @@ The additional 150-prompt suite tests 60 JD and course combinations across 15 ro
 Match scores measure evidence against a specific JD. OCR quality varies with the source. The results cover the tested inputs and local workflows. Production traffic and multilingual OCR accuracy were outside this run.
 
 ## Express learning
+
+The JD-first popup passed nine live Chrome scenarios across engineering, marketing, sales, data science, accounting, product design, healthcare operations, supply chain, and a scanned analytics resume. A sales example projected 33% to 67% because a named certification still needed evidence. Browser checks also covered keyboard dismissal, reopen, reload, the four-course limit, jobs with no relevant courses, and a 360-pixel viewport. The Sarvam run verified all three suggested questions and retained the 15% score and both shortened bullets after Apply and reload.
 
 17 labeled Chrome scenarios passed across outbound and inbound sales, account management, revenue operations, marketing, engineering, analytics, finance, design, and operations. The cases used DOCX, text PDF, and scanned PDF. Checks covered the actual and projected scores, exact course links, the four-course limit, reload, JD switching, and layouts down to 320 px.
 

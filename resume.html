@@ -116,24 +116,20 @@
     .upload-message:empty { margin: 0; }
     .upload-message[role="alert"]:not(:empty) { padding: .55rem .7rem; border-radius: .45rem; }
     .import-receipt {
-      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
-      gap: .65rem 1rem; margin-bottom: 1rem; padding: 1rem 1.25rem;
-      background: var(--soft); border: 1px solid #aac7ec; border-radius: .85rem;
+      padding: .8rem 1.25rem; background: var(--canvas); border-top: 1px solid var(--line);
     }
-    .import-receipt h2 { margin-bottom: .35rem; }
+    .import-receipt h3 { margin: 0 0 .25rem; font-size: .9rem; }
     .import-receipt p { margin: 0; overflow-wrap: anywhere; }
-    .import-receipt .button-link { grid-area: 1 / 2; background: var(--paper); }
-    .import-receipt .button-link:hover { background: var(--soft-hover); }
-    .import-notes { grid-column: 1 / -1; padding-top: .65rem; border-top: 1px solid #aac7ec; }
+    .import-notes { margin-top: .5rem; }
     .sample-option { border-top: 1px solid var(--control); margin-top: 1.25rem; padding-top: .9rem; }
     .sample-option p { margin: .5rem 0 0; }
     .workspace {
-      display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .59fr);
+      display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(22rem, 1fr);
       gap: clamp(1rem, 2.5vw, 1.5rem); align-items: start; margin-top: 1rem;
     }
     .workspace > *, .comparison > * { min-width: 0; }
     .workspace .document { grid-column: 1; }
-    .workspace .chat-workspace { grid-column: 2; grid-row: 1; }
+    .workspace .target-workspace { grid-column: 2; grid-row: 1; }
     .workspace.history-view .document { grid-column: 1 / -1; }
     .jump { display: none; }
     .document { background: var(--paper); border: 1px solid var(--line); border-radius: .85rem; }
@@ -174,10 +170,26 @@
     .resume-section textarea { field-sizing: content; max-height: 13rem; }
     .history a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     .history [aria-current] { color: var(--ink); font-weight: 700; text-decoration: none; }
-    .chat-workspace { padding: 0; }
-    .chat-heading { border-bottom: 1px solid var(--line); }
-    .chat-heading h2 { margin-bottom: .3rem; }
-    .chat-log { max-height: clamp(9rem, 100dvh - 32rem, 24rem); overflow-y: auto; padding: 1rem 1.25rem; }
+    .target-workspace { display: grid; gap: 1rem; }
+    .job-panel, .chat-workspace { padding: 0; scroll-margin-top: 1rem; }
+    .job-panel:focus, .chat-workspace:focus { outline: none; }
+    .job-panel { padding: 1.25rem; }
+    .job-panel h2, .chat-heading h2 { font-size: 1.22rem; }
+    .job-form .field:first-of-type { margin-top: .55rem; }
+    .job-form textarea { min-height: 9rem; }
+    .job-form button { width: 100%; margin-top: 1rem; }
+    .job-error { padding: .65rem .8rem; margin-top: .75rem; border-radius: .45rem; }
+    .job-edit { margin-top: .9rem; border-top: 1px solid var(--line); }
+    .job-edit > summary, .job-evidence > summary { font-size: .9rem; font-weight: 600; }
+    .match-value { margin: .2rem 0 .15rem; }
+    .match-value strong { font-size: 2.2rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .match-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem; margin-top: .85rem; }
+    .chat-heading > :last-child { margin-bottom: 0; }
+    .chat-heading .meta { margin-top: .35rem; }
+    .chat-log:not(:has(.message)) { padding: 0 1.25rem; }
+    [data-chat-status]:empty { margin: 0; }
+    .chat-log { position: relative; max-height: min(27rem, 46dvh); overflow-y: auto; padding: 1rem 1.25rem; }
+    .chat-log:has(.message) { border-block: 1px solid var(--line); margin-bottom: .85rem; }
     .chat-log > :last-child { margin-bottom: 0; border-bottom: 0; padding-bottom: 0; }
     .message { padding: .9rem 0; border-bottom: 1px solid var(--line); }
     .message:first-child { padding-top: 0; }
@@ -185,27 +197,40 @@
     .user-message { padding: .75rem .85rem; background: var(--soft); border-radius: .55rem; }
     .message ul { margin: 0 0 .55rem; padding-left: 1.15rem; }
     .message details { font-size: .9rem; overflow-wrap: anywhere; }
-    .message .evidence-list { display: grid; gap: .55rem; padding-left: 0; list-style: none; }
+    .evidence-list { display: grid; gap: .55rem; padding-left: 0; margin: .4rem 0 .55rem; font-size: .9rem; list-style: none; overflow-wrap: anywhere; }
     .evidence-list li { padding: .58rem .7rem; background: var(--canvas); border-radius: .45rem; }
     .evidence-list small { display: block; color: var(--muted); margin-top: .15rem; }
     .agent-detail summary { color: var(--muted); }
     .score { width: fit-content; padding: .3rem .6rem; border-radius: .4rem; background: var(--soft); }
-    .learning { scroll-margin-top: 1rem; padding: 1rem 1.25rem 1.2rem; border-top: 1px solid var(--line); background: var(--soft); }
-    .learning h3 { margin: 0 0 .25rem; font-size: 1.1rem; }
-    .learning p { margin: 0; }
-    .learning .learning-score { margin-top: .35rem; font-variant-numeric: tabular-nums; }
-    .learning-score strong + strong { color: var(--accent-dark); }
-    .learning-list { list-style: none; padding: 0; margin: .85rem 0 0; }
-    .learning-list li { padding-block: .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+    .card.learning-dialog { width: min(39rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; color: var(--ink); }
+    .learning-dialog[open]:not(:modal) { position: static; width: 100%; max-height: none; }
+    .learning-dialog::backdrop { background: #12264299; }
+    .learning { padding: 0 1.25rem 1.25rem; }
+    .learning-header {
+      position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center;
+      gap: .8rem; padding: .9rem 0; background: var(--paper); border-bottom: 1px solid var(--line);
+    }
+    .learning-header h2 { margin: 0; font-size: 1.3rem; }
+    .learning-header button { min-height: 2.4rem; }
+    .learning-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 1rem 0 .6rem; border-radius: .55rem; overflow: hidden; }
+    .learning-scores > div { padding: .75rem .85rem; background: var(--canvas); }
+    .learning-scores > div + div { background: var(--soft); color: var(--accent-dark); }
+    .learning-scores dt { font-size: .85rem; font-weight: 600; }
+    .learning-scores dd { margin: .15rem 0 0; font-size: 1.9rem; line-height: 1.15; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .learning-list { list-style: none; padding: 0; margin: 0; }
+    .learning-list li { padding-block: .9rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     .learning-list li:last-child { padding-bottom: 0; }
-    .learning-list a { font-weight: 650; }
-    .learning-list li > p + p { margin-top: .25rem; }
-    .composer { border-top: 1px solid var(--line); padding: 1rem 1.25rem 1.25rem; }
+    .learning-list h3 { margin: .25rem 0 .15rem; font-size: 1rem; }
+    .learning-list p { margin: 0 0 .35rem; }
+    .learning-list summary { font-size: .875rem; }
+    .composer { padding: .85rem 1.25rem 1.25rem; }
+    .composer .field:first-child { margin-top: 0; }
     .composer textarea { min-height: 4.5rem; }
-    .quick-actions + .field { margin-top: .55rem; }
-    .quick-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-    .quick-actions button { background: var(--soft); border-color: transparent; color: var(--accent-dark); }
+    .quick-actions { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0 1.25rem .25rem; }
+    .quick-actions button { min-height: 2.5rem; background: var(--canvas); border-color: var(--line); color: var(--accent-dark); }
     .quick-actions button:hover { background: var(--soft-hover); }
+    .quick-actions button[aria-disabled="true"] { cursor: wait; }
+    .message .user-message { width: fit-content; max-width: 92%; margin: 0 0 .65rem auto; }
     .composer-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem .8rem; margin-top: .65rem; }
     .chat-options { flex: 1; min-width: min(100%, 12rem); }
     .chat-options summary { min-height: 2.75rem; }
@@ -229,7 +254,7 @@
     }
     .outcome { margin-top: 1rem; }
     [role="alert"] { background: #fff2ec; color: #743b27; border-color: #d9a28d; }
-    @media (max-width: 760px) {
+    @media (max-width: 800px) {
       h1 { font-size: 2.35rem; }
       nav { min-height: 3.65rem; }
       .workflow { display: none; }
@@ -243,8 +268,7 @@
       .landing-intro h1 { font-size: 2.45rem; }
       .upload { padding: 1.35rem; }
       .file-picker { min-height: 7.5rem; }
-      .workspace .chat-workspace { grid-column: 1; grid-row: auto; }
-      .chat-log { max-height: 12rem; }
+      .workspace .target-workspace { grid-column: 1; grid-row: auto; }
       .chat-options { min-width: min(100%, 10rem); }
       .jump { display: flex; gap: 1.25rem; margin-block: .5rem .75rem; }
       .jump a { display: inline-flex; align-items: center; min-height: 2.75rem; }
@@ -252,8 +276,7 @@
     @media (max-width: 520px) {
       .entry-heading, .contact-grid { grid-template-columns: minmax(0, 1fr); }
       .entry-dates { text-align: left; }
-      .comparison, .import-receipt { grid-template-columns: minmax(0, 1fr); }
-      .import-receipt .button-link { grid-area: auto; justify-self: start; }
+      .comparison { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
 </head>
@@ -270,6 +293,16 @@
   <details class="review-tools">
     <summary>View full section</summary>
     {{ before_after(before, after) }}
+  </details>
+{% endmacro %}
+{% macro requirement_evidence(rows) %}
+  <details class="job-evidence"><summary>Requirement evidence</summary>
+    <ul class="evidence-list">
+      {% for item in rows %}
+        <li><strong>{{ item.status }}</strong> · {{ item.requirement }}{% if item.preferred %} (preferred){% endif %}
+          {% if item.evidence %}<small>{{ item.evidence }}</small>{% endif %}</li>
+      {% endfor %}
+    </ul>
   </details>
 {% endmacro %}
 {% set comparing = changes is defined and changes is not none %}
@@ -364,37 +397,173 @@
         </div>
       {% endif %}
     </div>
-    {% if just_imported %}
-      {% set section_titles = sections | selectattr('text') | map(attribute='title') | list %}
-      <section class="import-receipt" aria-labelledby="import-heading">
-        <div>
-          <h2 id="import-heading">Resume imported</h2>
-          <p class="meta">{{ filename }}</p>
-          <p><strong>{{ section_titles | length }} section{% if section_titles | length != 1 %}s{% endif %} extracted.</strong> {{ section_titles | join(', ') }}</p>
-        </div>
-        {% if import_notice.ocr_pages or import_notice.unreadable_pages or import_notice.image_review_pages %}
-          <div class="import-notes">
-            {% if import_notice.ocr_pages %}
-              <p>Check the text read with OCR on {% if import_notice.ocr_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.ocr_pages | join(', ') }}.</p>
-            {% endif %}
-            {% if import_notice.unreadable_pages %}
-              <p>Skipped blank {% if import_notice.unreadable_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.unreadable_pages | join(', ') }}.</p>
-            {% endif %}
-            {% if import_notice.image_review_pages %}
-              <p>Review the images on {% if import_notice.image_review_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.image_review_pages | join(', ') }}. No additional text was read from them.</p>
-            {% endif %}
-          </div>
-        {% endif %}
-        <a class="button-link subtle" href="#document">Review extracted sections</a>
-      </section>
+    {% if chat_ready and version == current and not just_imported %}
+      <div class="jump"><a href="#document">Resume sections</a></div>
     {% endif %}
-    {% if version == current %}<div class="jump"><a href="#message">Write a message</a>{% if not just_imported %}<a href="#document">Resume sections</a>{% endif %}</div>{% endif %}
     <div class="workspace{% if version != current %} history-view{% endif %}">
+    {% if version == current %}
+    <aside class="target-workspace" aria-label="Job match and resume chat">
+      <section class="card job-panel" id="job-match" aria-labelledby="job-heading" tabindex="-1">
+        {% if job_match %}
+          <h2 id="job-heading">Job match{% if job_match.company %} · {{ job_match.company }}{% endif %}</h2>
+          <p class="match-value"><strong>{{ job_match.score }}%</strong> JD evidence coverage</p>
+          <p class="meta">How much of the job’s required qualifications your resume and confirmed facts support.</p>
+          <div class="match-actions">
+            <a class="button-link" href="#conversation">Continue to chat</a>
+            {% if courses %}<a href="#express-learning" data-learning-open aria-haspopup="dialog">Explore skill gaps</a>{% endif %}
+          </div>
+          {% if needs_refresh %}<p class="meta">Compare again to include your latest confirmed facts.</p>{% endif %}
+          {{ requirement_evidence(job_match.matches) }}
+          <details class="job-edit"{% if job_error %} open{% endif %}><summary>Change job description</summary>
+        {% else %}
+          <h2 id="job-heading">Add a job description</h2>
+          <p class="meta">Paste the posting for the role you’re applying to. We’ll compare its requirements with your resume.</p>
+        {% endif %}
+        <form class="job-form" method="post" action="/resumes/{{ resume_id }}/chat">
+          <input type="hidden" name="job_setup" value="true">
+          <input type="hidden" name="message" value="Check job match">
+          {% if job_error %}<p class="job-error" id="job-error" role="alert">{{ job_error }}</p>{% endif %}
+          <div class="field">
+            <label for="jd">Job description</label>
+            <textarea id="jd" name="jd" rows="5" maxlength="12000" required{% if job_error %} aria-invalid="true" aria-describedby="job-error"{% endif %} placeholder="Paste the job description here">{{ job_input.get('jd', '') }}</textarea>
+          </div>
+          <div class="field">
+            <label for="company">Company <span class="meta">(optional)</span></label>
+            <input id="company" name="company" type="text" maxlength="100" value="{{ job_input.get('company', '') }}">
+          </div>
+          <button data-pending="Comparing resume…">Compare resume</button>
+        </form>
+        {% if job_match %}</details>{% endif %}
+      </section>
+      {% if chat_ready %}
+      <section class="card chat-workspace" id="conversation" aria-labelledby="chat-heading" tabindex="-1">
+        <header class="panel-heading chat-heading">
+          <h2 id="chat-heading">Resume chat</h2>
+          {% if job.get('company') %}<p class="meta">{{ job.company }}</p>{% endif %}
+        </header>
+        <div class="chat-log" data-chat-log>
+        {% for turn in turns %}
+          {% set is_current = turn.job_revision == job.get("job_revision", 0) and turn.base == current %}
+          <article class="message">
+            {% if turn.message|length > 1200 %}
+              <details class="user-message"><summary>You · Pasted text</summary><p class="copy">{{ turn.message }}</p></details>
+            {% else %}
+              <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
+            {% endif %}
+            {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
+            <p class="copy"><strong>Assistant</strong><br>{{ turn.answer }}</p>
+            {% if turn.score is not none %}
+              <p class="score"><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current %} · Previous context{% endif %}</p>
+            {% endif %}
+            {% if turn.proposal %}
+              <p class="actions"><a class="button-link{% if not is_current %} subtle{% endif %}" href="/resumes/{{ resume_id }}/proposals/{{ turn.proposal }}">Review {% if not is_current %}previous {% endif %}proposal</a></p>
+            {% endif %}
+            {% if turn.matches %}{{ requirement_evidence(turn.matches) }}{% endif %}
+            {% if turn.sources %}
+              <details{% if not turn.proposal %} open{% endif %}><summary>Company sources</summary><ul class="evidence-list">
+                {% for item in turn.sources %}
+                  <li><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a>{% if item.text %}<small>{{ item.text }}</small>{% endif %}</li>
+                {% endfor %}
+              </ul></details>
+            {% endif %}
+            <details class="agent-detail">
+              <summary>Run details</summary>
+              {% if turn.agents %}<p class="meta">{{ turn.agents | join(' · ') }}</p>{% endif %}
+              <p class="meta">{{ turn.metrics.elapsed_ms }} ms · {{ turn.metrics.model_calls }} model calls
+                {% if turn.metrics.input_tokens is defined %} · {{ turn.metrics.input_tokens }} input / {{ turn.metrics.output_tokens }} output tokens{% endif %}</p>
+            </details>
+          </article>
+        {% endfor %}
+          <p class="meta" role="status" data-chat-status></p>
+        </div>
+        {% if job_match or has_experience %}
+        <form class="quick-actions" method="post" action="/resumes/{{ resume_id }}/chat" aria-label="Suggested questions">
+          {% if job_match %}
+            <button name="message" value="Why would they select me?" data-pending="Asking…">Why would they select me?</button>
+            <button name="message" value="What are the gaps?" data-pending="Asking…">What are the gaps?</button>
+          {% endif %}
+          {% if has_experience %}
+            <button name="message" value="Make my Experience bullets more concise." data-pending="Asking…">Make my Experience bullets more concise</button>
+          {% endif %}
+        </form>
+        {% endif %}
+        <form class="composer" method="post" action="/resumes/{{ resume_id }}/chat">
+          <div class="field">
+            <label for="message">Message</label>
+            <textarea id="message" name="message" rows="2" maxlength="15000" required placeholder="Ask a question or request an edit"></textarea>
+          </div>
+          <div class="composer-row">
+            <details class="chat-options extra-fields">
+              <summary>Choose a section or confirm a fact</summary>
+              <div class="field"><label for="section">Section</label><select id="section" name="section">
+                <option value="">Choose from the conversation</option>
+                {% for section in sections %}<option value="{{ loop.index0 }}">{{ section.title }}</option>{% endfor %}
+              </select></div>
+              <div class="field"><label for="confirmed">Confirmed fact</label><input id="confirmed" name="confirmed" type="text" maxlength="500" placeholder="I owned the rollback plan."></div>
+            </details>
+            <button data-pending="Sending…">Send message</button>
+          </div>
+        </form>
+      </section>
+      {% endif %}
+      {% if courses %}
+      <dialog id="learning-dialog" class="card learning-dialog" aria-labelledby="learning-heading" open>
+        <section id="express-learning" class="learning" data-current-score="{{ job_match.score }}" data-projected-score="{{ projected_score }}">
+          <header class="learning-header">
+            <h2 id="learning-heading">Close skill gaps with Express learning</h2>
+            <form method="dialog"><button class="subtle">Close</button></form>
+          </header>
+          <dl class="learning-scores" aria-label="JD evidence coverage">
+            <div><dt>Current coverage</dt><dd>{{ job_match.score }}%</dd></div>
+            <div><dt>Potential coverage</dt><dd>{{ projected_score }}%</dd></div>
+          </dl>
+          <p class="meta">Show evidence of the skills below to reach {{ projected_score }}% coverage.
+            {% if remaining == 1 %}1 other requirement still needs evidence.{% elif remaining %}{{ remaining }} other requirements still need evidence.{% endif %}
+          </p>
+          <ul class="learning-list">
+          {% for requirement, course in courses %}
+            <li>
+              <p class="meta">Skill gap · {{ requirement }}</p>
+              <h3><a href="{{ course.url }}" target="_blank" rel="noopener noreferrer">{{ course.title }}</a></h3>
+              <p class="meta">{{ course.provider }}{% if course.enrollment %} · {{ course.enrollment }} learners enrolled, as reported by Coursera{% endif %}</p>
+              <p>{{ course.covers }}</p>
+              <details><summary>Practice task</summary><p>{{ course.practice }}</p></details>
+            </li>
+          {% endfor %}
+          </ul>
+        </section>
+      </dialog>
+      {% endif %}
+    </aside>
+    {% endif %}
     <section id="document" class="document" aria-labelledby="document-heading" tabindex="-1">
       <header class="panel-heading">
         <h2 id="document-heading">Resume sections</h2>
         <p class="meta">{% if version == current %}Review extracted details or edit the source text in each section.{% else %}Read-only view of version {{ version }}.{% endif %}</p>
       </header>
+      {% if just_imported %}
+        {% set section_titles = sections | selectattr('text') | map(attribute='title') | list %}
+        <section class="import-receipt" aria-labelledby="import-heading">
+          <div>
+            <h3 id="import-heading">Resume imported</h3>
+            <p class="meta">{{ filename }}</p>
+            <p><strong>{{ section_titles | length }} section{% if section_titles | length != 1 %}s{% endif %} extracted.</strong> {{ section_titles | join(', ') }}</p>
+          </div>
+          {% if import_notice.ocr_pages or import_notice.unreadable_pages or import_notice.image_review_pages %}
+            <div class="import-notes">
+              {% if import_notice.ocr_pages %}
+                <p>Check the text read with OCR on {% if import_notice.ocr_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.ocr_pages | join(', ') }}.</p>
+              {% endif %}
+              {% if import_notice.unreadable_pages %}
+                <p>Skipped blank {% if import_notice.unreadable_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.unreadable_pages | join(', ') }}.</p>
+              {% endif %}
+              {% if import_notice.image_review_pages %}
+                <p>Review the images on {% if import_notice.image_review_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.image_review_pages | join(', ') }}. No additional text was read from them.</p>
+              {% endif %}
+            </div>
+          {% endif %}
+        </section>
+      {% endif %}
       {% for section in sections %}
         {% set view = section_views[loop.index0] %}
         <details class="resume-section" data-section-kind="{{ view.kind }}"{% if sections|length == 1 or view.kind != 'text' %} open{% endif %}>
@@ -458,104 +627,6 @@
         </details>
       {% endfor %}
     </section>
-    {% if version == current %}
-      <section class="card chat-workspace" id="conversation" aria-labelledby="chat-heading">
-        <header class="panel-heading chat-heading">
-          <h2 id="chat-heading">Resume chat</h2>
-          <p class="meta">
-            {% if job.get('company') %}{{ job.company }} · {% endif %}
-            {% if job.get('jd') %}Job description added{% else %}Add a job description to check your match{% endif %}
-          </p>
-        </header>
-        <div class="chat-log" data-chat-log>
-        {% for turn in turns %}
-          {% set is_current = turn.job_revision == job.get("job_revision", 0) and turn.base == current %}
-          <article class="message">
-            {% if turn.message|length > 1200 %}
-              <details class="user-message"><summary>You · Pasted text</summary><p class="copy">{{ turn.message }}</p></details>
-            {% else %}
-              <p class="copy user-message"><strong>You</strong><br>{{ turn.message }}</p>
-            {% endif %}
-            {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
-            <p class="copy"><strong>Assistant</strong><br>{{ turn.answer }}</p>
-            {% if turn.score is not none %}
-              <p class="score"><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current %} · Previous context{% endif %}</p>
-            {% endif %}
-            {% if turn.proposal %}
-              <p class="actions"><a class="button-link{% if not is_current %} subtle{% endif %}" href="/resumes/{{ resume_id }}/proposals/{{ turn.proposal }}">Review {% if not is_current %}previous {% endif %}proposal</a></p>
-            {% endif %}
-            {% if turn.matches %}
-              <details><summary>Requirement evidence</summary><ul class="evidence-list">
-                {% for item in turn.matches %}
-                  <li><strong>{{ item.status }}</strong> · {{ item.requirement }}{% if item.preferred %} (preferred){% endif %}
-                    {% if item.evidence %}<small>{{ item.evidence }}</small>{% endif %}</li>
-                {% endfor %}
-              </ul></details>
-            {% endif %}
-            {% if turn.sources %}
-              <details{% if not turn.proposal %} open{% endif %}><summary>Company sources</summary><ul class="evidence-list">
-                {% for item in turn.sources %}
-                  <li><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a>{% if item.text %}<small>{{ item.text }}</small>{% endif %}</li>
-                {% endfor %}
-              </ul></details>
-            {% endif %}
-            <details class="agent-detail">
-              <summary>Run details</summary>
-              {% if turn.agents %}<p class="meta">{{ turn.agents | join(' · ') }}</p>{% endif %}
-              <p class="meta">{{ turn.metrics.elapsed_ms }} ms · {{ turn.metrics.model_calls }} model calls
-                {% if turn.metrics.input_tokens is defined %} · {{ turn.metrics.input_tokens }} input / {{ turn.metrics.output_tokens }} output tokens{% endif %}</p>
-            </details>
-          </article>
-        {% else %}
-          <p>Choose a starting point or write your own request.</p>
-        {% endfor %}
-          <p class="meta" role="status" data-chat-status></p>
-        </div>
-        {% if courses %}
-        <section id="express-learning" class="learning" aria-labelledby="learning-heading" data-projected-score="{{ projected_score }}">
-          <h3 id="learning-heading">Close skill gaps with Express learning</h3>
-          <p class="learning-score"><strong>{{ learning_score }}% JD match today</strong>. <strong>{{ projected_score }}%</strong> if you show these skills.</p>
-          <ul class="learning-list">
-            {% for requirement, course in courses %}
-              <li>
-                <p><strong>{{ requirement }}</strong></p>
-                <p><a href="{{ course.url }}" target="_blank" rel="noopener noreferrer">{{ course.title }}</a></p>
-                <p class="meta">{{ course.provider }}{% if course.enrollment %} · {{ course.enrollment }} learners enrolled, as reported by Coursera{% endif %}</p>
-                <p>{{ course.covers }}</p>
-                <p><strong>Practice task</strong> {{ course.practice }}</p>
-              </li>
-            {% endfor %}
-          </ul>
-        </section>
-        {% endif %}
-        <form class="composer" method="post" action="/resumes/{{ resume_id }}/chat">
-          <div class="quick-actions" aria-label="Suggested prompts">
-            <button type="button" data-prompt="How well does my resume match this JD?" data-job>Check job match</button>
-            <button type="button" data-prompt="Make my Experience bullets more concise.">Improve experience</button>
-          </div>
-          <div class="field">
-            <label for="message">Message</label>
-            <textarea id="message" name="message" rows="2" maxlength="15000" required placeholder="Ask for a specific edit or paste a job description below."></textarea>
-          </div>
-          <div class="composer-row">
-          <details class="chat-options">
-            <summary>Job details</summary>
-            <div class="field"><label for="company">Company</label><input id="company" name="company" type="text" maxlength="100" value="{{ job.get('company', '') }}"></div>
-            <div class="field"><label for="jd">Job description</label><textarea id="jd" name="jd" rows="3" maxlength="12000">{{ job.get('jd', '') }}</textarea></div>
-            <details class="extra-fields">
-              <summary>Choose a section or confirm a fact</summary>
-            <div class="field"><label for="section">Section</label><select id="section" name="section">
-              <option value="">Choose from the conversation</option>
-              {% for section in sections %}<option value="{{ loop.index0 }}">{{ section.title }}</option>{% endfor %}
-            </select></div>
-            <div class="field"><label for="confirmed">Confirmed fact</label><input id="confirmed" name="confirmed" type="text" maxlength="500" placeholder="I owned the rollback plan."></div>
-            </details>
-          </details>
-          <button data-pending="Working on your request…">Send message</button>
-          </div>
-        </form>
-      </section>
-    {% endif %}
     </div>
   {% else %}
     <div class="landing">
@@ -673,37 +744,50 @@
   }
   const chatLog = document.querySelector('[data-chat-log]');
   const chatStatus = document.querySelector('[data-chat-status]');
-  if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
+  const latestMessage = chatLog?.querySelector('.message:last-of-type');
+  if (latestMessage) chatLog.scrollTop = latestMessage.offsetTop - chatLog.querySelector('.message').offsetTop;
 
-  document.querySelectorAll('[data-prompt]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const message = document.querySelector('#message');
-      message.value = button.dataset.prompt;
-      if (button.hasAttribute('data-job') && !document.querySelector('#jd').value.trim()) {
-        document.querySelector('.chat-options').open = true;
-        document.querySelector('#jd').focus();
-      } else {
-        message.focus();
-      }
+  const learningDialog = document.querySelector('#learning-dialog');
+  if (typeof learningDialog?.showModal === 'function') {
+    learningDialog.removeAttribute('open');
+    document.querySelector('[data-learning-open]').addEventListener('click', (event) => {
+      event.preventDefault();
+      learningDialog.showModal();
     });
-  });
+    if (window.location.hash === '#express-learning') {
+      window.history.replaceState(window.history.state, '', '#job-match');
+      document.querySelector('#job-match').focus();
+      learningDialog.showModal();
+    }
+  }
 
   document.addEventListener('submit', (event) => {
     const button = event.submitter;
-    if (event.defaultPrevented || event.target === uploadForm || !button?.dataset.pending) return;
+    const form = event.target;
+    if (event.defaultPrevented || form === uploadForm) return;
+    if (form.hasAttribute('data-submitting')) {
+      event.preventDefault();
+      return;
+    }
+    if (!button?.dataset.pending) return;
+    form.setAttribute('data-submitting', '');
     button.dataset.original = button.textContent;
     button.textContent = button.dataset.pending;
-    button.disabled = true;
-    if (chatStatus && event.target.matches('.composer')) {
+    // Named submit buttons carry the selected question in the form data.
+    if (button.name) button.setAttribute('aria-disabled', 'true');
+    else button.disabled = true;
+    if (chatStatus && form.matches('.composer, .quick-actions')) {
       chatStatus.textContent = 'Assistant is working on your request…';
       chatLog.scrollTop = chatLog.scrollHeight;
     }
   });
   window.addEventListener('pageshow', () => {
     if (chatStatus) chatStatus.textContent = '';
+    document.querySelectorAll('[data-submitting]').forEach((form) => form.removeAttribute('data-submitting'));
     document.querySelectorAll('[data-original]').forEach((button) => {
       button.textContent = button.dataset.original;
       button.disabled = false;
+      button.removeAttribute('aria-disabled');
       delete button.dataset.original;
     });
   });

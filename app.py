@@ -163,7 +163,9 @@ def create_app(db=None, coach=None):
 
     @app.get("/resumes/{resume_id}")
     def view_resume(request: Request, access=Depends(workspace), version: int | None = None, compare: int | None = None):
-        resume, state = access
+        return render_workspace(request, *access, version=version, compare=compare)
+
+    def render_workspace(request, resume, state, *, version=None, compare=None, job_error=None, job_input=None):
         current = state["active"]
         selected = current if version is None else version
         if not 1 <= selected <= current:
@@ -178,22 +180,32 @@ def create_app(db=None, coach=None):
                        for previous, item in zip(older, sections) if previous["text"] != item["text"]]
         turns = recent_turns(resume)
         latest_match = next((turn for turn in turns if turn.get("matches") or turn.get("confirmed")), {})
-        courses, projected_score = [], None
-        if (selected == current and latest_match.get("base") == current
-                and latest_match.get("job_revision") == state.get("job_revision", 0)):
-            rows = latest_match.get("matches", [])
+        job_match = state.get("job_match") or next((turn for turn in turns if turn.get("score") is not None), None)
+        if not state.get("jd") or (job_match and job_match.get("job_revision", 0) != state.get("job_revision", 0)):
+            job_match = None
+        courses, projected_score, remaining = [], None, 0
+        needs_refresh = bool(job_match and (job_match.get("needs_refresh") or (
+            latest_match.get("confirmed") and latest_match.get("score") is None
+        )))
+        if selected == current and job_match and not needs_refresh:
+            rows = job_match["matches"]
             courses = suggest_courses(rows)
             gaps = {requirement for requirement, _ in courses}
             if gaps:
                 projected_score = evidence_coverage(
                     {**row, "status": "Supported"} if row["requirement"] in gaps else row for row in rows
                 )
+                remaining = sum(not row["preferred"] and row["status"] != "Supported" and row["requirement"] not in gaps
+                                for row in rows)
         import_notice = state.get("import_details") if selected == current == 1 and compare is None and not turns else None
-        return render(request, resume_id=resume.id, filename=state["filename"], import_notice=import_notice,
+        return render(request, 422 if job_error else 200, resume_id=resume.id, filename=state["filename"],
+                      import_notice=import_notice,
                       current=current, version=selected, sections=sections, section_views=[structure_section(section) for section in sections],
                       changes=changes, compare=compare,
-                      job=state, turns=reversed(turns), courses=courses,
-                      learning_score=latest_match.get("score"), projected_score=projected_score)
+                      job=state, job_input=state if job_input is None else job_input, job_error=job_error, job_match=job_match,
+                      chat_ready=bool(turns or job_match), has_experience=choose_section("experience", sections) is not None,
+                      turns=[turn for turn in reversed(turns) if not turn.get("job_setup")], courses=courses,
+                      needs_refresh=needs_refresh, projected_score=projected_score, remaining=remaining)
 
     @app.post("/resumes/{resume_id}/preview")
     def preview(access=Depends(workspace), base: int = Form(), section: int = Form(), text: str = Form()):
@@ -218,10 +230,14 @@ def create_app(db=None, coach=None):
         return RedirectResponse(f"/resumes/{resume.id}/proposals/{proposal_id}", status_code=303)
 
     @app.post("/resumes/{resume_id}/chat")
-    def chat(access=Depends(workspace), message: str = Form(max_length=15000), company: str | None = Form(None, max_length=100),
+    def chat(request: Request, access=Depends(workspace), message: str = Form(max_length=15000),
+             company: str | None = Form(None, max_length=100), job_setup: bool = Form(False),
              jd: str | None = Form(None, max_length=12000), section: str = Form("", max_length=12),
              confirmed: str = Form("", max_length=500), target_fields: set[str] = Depends(submitted_target_fields)):
         resume, initial = access
+        if job_setup and not (jd or "").strip():
+            return render_workspace(request, resume, initial, job_error="Paste a job description before comparing.",
+                                    job_input={"jd": jd or "", "company": company or ""})
         message, confirmed = message.strip(), confirmed.strip()
         if not message:
             raise HTTPException(422, "Enter a message before sending.")
@@ -259,7 +275,7 @@ def create_app(db=None, coach=None):
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
         last_company = initial.get("company", "")
         if (company and last_company and company.casefold() != last_company.casefold()
-                and not pasted_jd and jd in {None, initial.get("jd", "")}):
+                and not (job_setup or pasted_jd) and jd in {None, initial.get("jd", "")}):
             jd = ""
         sections = read(resume_version(resume, initial["active"]))["sections"]
         if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
@@ -309,6 +325,10 @@ def create_app(db=None, coach=None):
         result, metrics = coach.respond(request_text, state.get("company", ""), state.get("jd", ""),
                                         selected, sections, baseline, section_facts, previous, match_facts[:12],
                                         confirmed)
+        if job_setup and result.score is None:
+            return render_workspace(request, resume, initial,
+                                    job_error="Include the role’s required skills or qualifications so we can score the match.",
+                                    job_input={"jd": jd, "company": company or ""})
         if result.section is not None:
             selected = result.section
         data = {
@@ -320,6 +340,12 @@ def create_app(db=None, coach=None):
             "needs_fact": result.needs_fact,
             "created": firestore.SERVER_TIMESTAMP,
         }
+        if job_setup:
+            data["job_setup"] = True
+        if result.score is not None:
+            changes["job_match"] = {key: data[key] for key in ("job_revision", "score", "company", "matches")}
+        elif confirmed and initial.get("job_match"):
+            changes["job_match"] = {**initial["job_match"], "needs_refresh": True}
         if result.clarification or result.needs_fact:
             data["clarification"] = result.clarification or "fact"
             data["clarification_request"] = request_text
@@ -340,7 +366,12 @@ def create_app(db=None, coach=None):
                     "confirmed_facts": section_facts.get(selected, [])[:8], "focus": result.focus,
                 }
         save_turn(db.transaction(), resume, initial, changes, data, proposal)
-        anchor = "express-learning" if not data.get("proposal") and suggest_courses(result.matches) else "conversation"
+        anchor = "conversation"
+        if ((job_setup or changes.get("job_revision") or not initial.get("job_match")) and not data.get("proposal")
+                and result.score is not None and suggest_courses(result.matches)):
+            anchor = "express-learning"
+        elif job_setup:
+            anchor = "job-match"
         return RedirectResponse(f"/resumes/{resume.id}#{anchor}", status_code=303)
 
     @app.get("/resumes/{resume_id}/proposals/{proposal_id}")

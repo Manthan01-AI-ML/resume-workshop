@@ -33,8 +33,8 @@ Open [the local workshop](http://127.0.0.1:8794/). The first JD match may downlo
 ## First-run walkthrough
 
 1. Click **Try sample resume** to open a fictional backend resume with a JD already filled in.
-2. Click **Check job match**, then **Send message**. Open **Requirement evidence** to see two supported requirements and Kubernetes as the gap.
-3. Ask **Make the first experience bullet more concise. Start with Reviewed.** Open **Review proposal** to inspect the evidence and changed line. Click **Apply edit**, reload, and compare with version 1.
+2. Click **Compare resume**. Open **Requirement evidence** to see two supported requirements and Kubernetes as the gap.
+3. Click **Continue to chat**. Tap a suggested question to send it, or type **Make the first experience bullet more concise. Start with Reviewed.** Open **Review proposal**, inspect the changed line, then click **Apply edit**. Reload and compare with version 1.
 
 Use **New resume** to test PDF or DOCX upload separately. The sections panel shows experience by role, employer and stated dates, followed by duties. Education shows the qualification and institution. Skills stay grouped under any categories supplied by the resume. Use **Edit extracted text** to make a correction, preview it, then apply it as a new version. If a line is ambiguous, the panel preserves it for review.
 
@@ -46,7 +46,7 @@ Share the GitHub repository for reviewers to clone and run locally with syntheti
 
 ## Bonus · Express learning
 
-Check the sample resume's job match to open the Kubernetes recommendation. Try a JD with GA4, Salesforce CRM, sales prospecting, or contract negotiation to see the recommendations adapt. The panel shows today's JD match and how it would change if the candidate demonstrates the listed skills. Each course comes with a practice task.
+When a comparison finds a required skill covered by the catalogue, **Express Learning** opens with the current and potential evidence scores. Close it to continue, or reopen it from **Explore skill gaps**. Try Kubernetes, GA4, Salesforce CRM, Power BI, medical terminology, or supply chain logistics in different postings. Each course links to a provider and includes a practice task. The projection assumes the candidate can show evidence of the displayed skills. Other requirements are counted separately.
 
 [learning.py](learning.py) maps required, missing skills to a curated catalogue. It uses the current match and leaves experience minimums and named qualifications in the evidence report. Enrollment figures are rounded from provider listings where shown. Course pricing and enrollment details are on Coursera.
 
@@ -62,15 +62,15 @@ Check the sample resume's job match to open the Kubernetes recommendation. Try a
 
 ## Try one combined request
 
-Import a synthetic resume with an Experience section and a bullet such as “Supported a FastAPI rollout by reviewing logs.” Set the company to **Stripe** and paste a short demo JD containing **FastAPI or Flask**, **Python**, and **Kubernetes** on separate lines. Send **Research Stripe and tailor my experience for this JD. Make the rollout bullet shorter and start with Reviewed.**
+Import a synthetic resume with an Experience section and a bullet such as “Supported a FastAPI rollout by reviewing logs.” Set the company to **Stripe**, paste a short demo JD containing **FastAPI or Flask**, **Python**, and **Kubernetes** on separate lines, then click **Compare resume**. In chat, send **Research Stripe and tailor my experience for this JD. Make the rollout bullet shorter and start with Reviewed.**
 
 Open the proposal, inspect the source, then Apply and reload. To demonstrate clarification, ask to quantify impact. Answer with a specific fact you can confirm, such as ownership of the rollback plan.
 
-To test the chat without setting form fields, send **Check job match** and paste a JD into the next message. Follow up with **What are the gaps?**. Then send **Shorten it** and answer **Experience**. After the proposal, ask **Why?** to read its rationale or **Apply it** to surface the review link. Use **Apply edit** on the preview to save it.
+Tap **What are the gaps?** after comparing. Then send **Shorten it** and answer **Experience**. After the proposal, ask **Why?** to read its rationale or **Apply it** to surface the review link. Use **Apply edit** on the preview to save it.
 
-To test the assignment's Experience prompt, send **Update my experience section to better match this job description** before setting the JD. Paste the posting when asked. With the example rollout bullet and a JD requiring FastAPI, the app previews an update that leads with the candidate's log review and shows the match score.
+To test the assignment's Experience prompt, compare a posting that requires FastAPI, then send **Update my experience section to better match this job description**. With the example rollout bullet, the app previews an update that leads with the candidate's log review.
 
-For the exact company sample, start with a fresh workspace and send **Optimize my resume for Google**. A bullet such as “Supported a FastAPI rollout by reviewing logs” can be rewritten to lead with the contribution already stated in the resume. Open **Company sources** and **Review proposal** to inspect the evidence and draft.
+For the exact company sample, compare the sample JD first, then send **Optimize my resume for Google**. A bullet such as “Supported a FastAPI rollout by reviewing logs” can be rewritten to lead with the contribution already stated in the resume. Open **Company sources** and **Review proposal** to inspect the evidence and draft.
 
 ## Verify
 

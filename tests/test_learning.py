@@ -39,6 +39,9 @@ def check_match(client, path, jd=None):
     ("Proficient in sales pipeline management", "Opportunity Management in Salesforce"),
     ("Contract negotiation", "Successful Negotiation"),
     ("Account management", "Account Management &amp; Sales Force Design"),
+    ("Medical terminology", "Medical Terminology I"),
+    ("Supply chain logistics", "Supply Chain Logistics"),
+    ("Microsoft Power BI", "Visualization for Data Analysis with Power BI"),
 ])
 def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     client, path = sample
@@ -47,7 +50,8 @@ def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     assert course in page and "https://www.coursera.org/learn/" in page
     assert "Practice task" in page
     assert 'data-projected-score="100"' in page
-    assert "50% JD match today</strong>. <strong>100%</strong> if you show these skills." in page
+    assert 'data-current-score="50"' in page
+    assert "Show evidence of the skills below" in page
     assert "50% JD evidence coverage" in page
     assert "Version 1" in page
 
@@ -104,6 +108,16 @@ def test_projection_only_counts_gaps_with_recommendations(sample):
     assert "SQL for Data Science" in page
 
 
+def test_course_can_address_a_partial_skill_match():
+    rows, score = match_jd("Supply chain logistics", [{"text": "Supply Chain Planner"}], [],
+                           lambda texts: [[1.0] for _ in texts])
+    assert score == 50
+    assert rows[0]["status"] == "Partial"
+    [(requirement, course)] = suggest_courses(rows)
+    assert requirement == "Supply chain logistics"
+    assert course.slug == "supply-chain-logistics"
+
+
 def test_match_opens_the_learning_results_automatically(sample):
     client, path = sample
     response = client.post(path + "/chat", data={"message": "Check job match"})
@@ -111,6 +125,28 @@ def test_match_opens_the_learning_results_automatically(sample):
     result = client.get(path).text
     assert 'id="express-learning"' in result
     assert "20,000+ learners enrolled, as reported by Coursera" in result
+
+
+def test_guided_course_popup_recomputes_for_the_submitted_role(sample):
+    client, path = sample
+    form = {"job_setup": "true", "message": "Check job match", "company": "Newco",
+            "jd": "Required Qualifications\n- Python\n- Salesforce CRM\n- 3+ years of B2B sales experience"}
+    response = client.post(path + "/chat", data=form)
+    assert response.headers["location"] == path + "#express-learning"
+    page = client.get(path).text
+    assert '<dialog id="learning-dialog"' in page
+    assert 'data-current-score="33" data-projected-score="67"' in page
+    assert "1 other requirement still needs evidence." in page
+    assert "/learn/lead-management-in-salesforce" in page
+    assert 'rel="noopener noreferrer"' in page
+
+    response = client.post(path + "/chat", data={**form, "company": "Corrected company name"})
+    assert response.headers["location"] == path + "#express-learning"
+    assert "Corrected company name" in client.get(path).text
+
+    response = client.post(path + "/chat", data={**form, "jd": "Python"})
+    assert response.headers["location"] == path + "#job-match"
+    assert 'id="learning-dialog"' not in client.get(path).text
 
 
 @pytest.mark.parametrize(("resume_skill", "requirement", "supported"), [
@@ -123,6 +159,7 @@ def test_match_opens_the_learning_results_automatically(sample):
     ("Excel", "Microsoft Excel", True),
     ("Excel", "MS Excel", True),
     ("GA4", "Google Analytics 4", True),
+    ("Built dashboards in Power BI", "Microsoft Power BI", True),
     ("Google Analytics 4", "GA4", True),
 ])
 def test_skill_evidence_prevents_irrelevant_training(resume_skill, requirement, supported):

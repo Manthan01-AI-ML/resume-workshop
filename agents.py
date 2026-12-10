@@ -390,6 +390,7 @@ SKILL_ALIASES = {
     "deque axe": "axe devtools", "axe devtools": "deque axe",
     "salesforce crm": "salesforce", "hubspot crm": "hubspot",
     "microsoft excel": "excel", "ms excel": "excel",
+    "microsoft power bi": "power bi",
     "google analytics 4": "ga4", "ga4": "google analytics 4",
 }
 

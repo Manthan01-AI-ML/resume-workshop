@@ -51,7 +51,7 @@ COURSE_CATALOGUE = {
     ("seo", "search engine optimization", "search engine optimisation"): Course(
         "Google SEO Fundamentals", "UC Davis", "seo-fundamentals",
         "Covers keyword research and on-page, off-page, and technical SEO.",
-        "Audit one public page and draft a revised title, description, and keyword plan.",
+        "Audit one public page and draft a revised title, description, and keyword plan.", "192,000+",
     ),
     ("google ads", "marketing analytics"): Course(
         "Assess for Success: Marketing Analytics and Measurement", "Google", "assess-for-success",
@@ -103,6 +103,21 @@ COURSE_CATALOGUE = {
         "Covers buying teams, account planning, and how sales teams support customer accounts.",
         "Create a one-page plan for a sample account with stakeholders and next steps.", "31,000+",
     ),
+    ("power bi", "microsoft power bi"): Course(
+        "Visualization for Data Analysis with Power BI", "Microsoft", "visualization-for-data-analysis-with-power-bi",
+        "Covers data analysis and visualizations in Power BI.",
+        "Build a dashboard from a public dataset and explain one trend it reveals.", "10,000+",
+    ),
+    ("medical terminology",): Course(
+        "Medical Terminology I", "Rice University", "medical-terminology-1",
+        "Covers medical word roots, prefixes, suffixes, and common terms.",
+        "Make a glossary from a fictional clinic intake form and explain each term in plain language.", "71,000+",
+    ),
+    ("supply chain logistics", "logistics management"): Course(
+        "Supply Chain Logistics", "Rutgers University", "supply-chain-logistics",
+        "Covers transportation, warehousing, and inventory in logistics networks.",
+        "Map the delivery and storage steps for a fictional product, with one cost and service trade-off.", "389,000+",
+    ),
 }
 COURSES_BY_SKILL = {skill: course for aliases, course in COURSE_CATALOGUE.items() for skill in aliases}
 
@@ -110,7 +125,7 @@ COURSES_BY_SKILL = {skill: course for aliases, course in COURSE_CATALOGUE.items(
 def suggest_courses(rows):
     suggestions = {}
     for row in rows:
-        if row["status"] != "Evidence missing" or row.get("preferred"):
+        if row["status"] not in {"Evidence missing", "Partial"} or row.get("preferred"):
             continue
         options = row.get("alternatives") or [row["requirement"]]
         if len(options) != 1:

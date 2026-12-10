@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -288,7 +289,8 @@ def test_switching_company_does_not_use_the_previous_role_jd(carried_jd):
         assert response.status_code == 303
         page = client.get(path).text
     assert "Paste the job description" in page
-    assert 'name="jd" rows="3" maxlength="12000"></textarea>' in page
+    assert re.search(r'<textarea id="jd"[^>]*></textarea>', page)
+    assert 'id="job-match"' in page and 'Continue to chat' not in page
 
 
 @pytest.mark.parametrize("resume,requirement,expected", [
@@ -311,7 +313,8 @@ def test_sample_opens_a_private_workspace_with_preloaded_jd(browser):
     assert response.status_code == 303
     path = response.headers["location"]
     page = browser.get(path).text
-    assert "Avery Brooks" in page and "Job description added" in page
+    assert "Avery Brooks" in page and "Compare resume" in page
+    assert 'id="message"' not in page
     assert "Kubernetes" in page and "Birch Systems" in page
     other = TestClient(browser.app, follow_redirects=False)
     assert other.get(path).status_code == 404
