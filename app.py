@@ -15,13 +15,14 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import (ResumeCoach, choose_section, company_reply, evidence_coverage, generate, has_qualification_heading,
-                    target_company)
+from agents import (LEAD_REQUEST, ResumeCoach, choose_section, company_reply, evidence_coverage, generate,
+                     looks_like_posting, requested_bullet, target_company)
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume, run_pdf_job
 from resume_export import resume_docx, resume_pdf
 from resume_structure import structure_section
-from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn, selectable_changes
+from storage import (apply_proposal, create_resume, job_changes, read, refresh_match, resume_version, save_turn,
+                     selectable_changes, version_evidence)
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
 templates.env.filters["resume_bullet"] = lambda line: BULLET.sub("", line, count=1)
@@ -60,6 +61,11 @@ def workspace_back(path):
 def recent_turns(resume, count=18):
     query = resume.collection("turns").order_by("created", direction=firestore.Query.DESCENDING).limit(count)
     return [snapshot.to_dict() for snapshot in query.stream()]
+
+
+def match_snapshot(revision, company, matches, score):
+    return {"job_revision": revision, "company": company, "score": score, "evidence_current": True,
+            "matches": [{**row, "evidence": row["evidence"][:1000]} for row in matches]}
 
 
 async def submitted_target_fields(request: Request):
@@ -176,7 +182,10 @@ def create_app(db=None, coach=None):
     def render_workspace(request, resume, state, *, version=None, compare=None, job_error=None, job_input=None):
         current = state["active"]
         selected = current if version is None else version
-        sections = saved_sections(resume, selected, current)
+        if not 1 <= selected <= current:
+            raise HTTPException(404, "This resume version could not be found.")
+        saved = read(resume_version(resume, selected))
+        sections = saved["sections"]
         changes = None
         if compare is not None:
             if not 1 <= compare <= current:
@@ -189,9 +198,18 @@ def create_app(db=None, coach=None):
         job_match = state.get("job_match") or next((turn for turn in turns if turn.get("score") is not None), None)
         if not state.get("jd") or (job_match and job_match.get("job_revision", 0) != state.get("job_revision", 0)):
             job_match = None
+        if selected == current and job_match and (job_match.get("evidence_stale")
+                                                  or (current > 1 and not job_match.get("evidence_current"))):
+            evidence = version_evidence(resume, current, saved)
+            facts = [turn["confirmed"] for turn in turns if turn.get("confirmed")][:12]
+            rows, score, note = coach.score(state["jd"], evidence, facts)
+            job_match = match_snapshot(state.get("job_revision", 0), state.get("company", ""), rows, score)
+            if note:
+                job_match["note"] = note.strip()
+            refresh_match(db.transaction(), resume, state, job_match)
         courses, projected_score, remaining = [], None, 0
         needs_refresh = bool(job_match and (job_match.get("needs_refresh") or (
-            latest_match.get("confirmed") and latest_match.get("score") is None
+            "job_match" not in state and latest_match.get("confirmed") and latest_match.get("score") is None
         )))
         if selected == current and job_match and not needs_refresh:
             rows = job_match["matches"]
@@ -209,7 +227,8 @@ def create_app(db=None, coach=None):
                       current=current, version=selected, sections=sections, section_views=[structure_section(section) for section in sections],
                       changes=changes, compare=compare,
                       job=state, job_input=state if job_input is None else job_input, job_error=job_error, job_match=job_match,
-                      chat_ready=bool(turns or job_match), has_experience=choose_section("experience", sections) is not None,
+                      chat_ready=bool(turns or job_match or request.query_params.get("chat") == "1"),
+                      has_experience=choose_section("experience", sections) is not None,
                       turns=[turn for turn in reversed(turns) if not turn.get("job_setup")], courses=courses,
                       needs_refresh=needs_refresh, projected_score=projected_score, remaining=remaining)
 
@@ -274,7 +293,8 @@ def create_app(db=None, coach=None):
         request_text = message
         pasted = re.split(r"(?:^|\n)[ \t]*(?:JD|Job description):\s*", message, maxsplit=1, flags=re.I)
         opening, _, body = message.partition("\n")
-        starts_with_request = re.match(r"(?:please\s+)?(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel|"
+        starts_with_request = re.match(r"(?:(?:can|could|would) you\s+|please\s+)?"
+                                       r"(?:tell me|summari[sz]e|research|edit|rewrite|shorten|cancel|"
                                        r"(?:update|improve|tailor|optimi[sz]e) (?:my|the))\b", opening, re.I)
         match_request = (pending_request if pending == "jd" else None) or "Match this job description"
         pasted_jd = False
@@ -282,10 +302,10 @@ def create_app(db=None, coach=None):
             request_text = pasted[0].strip() or match_request
             jd = pasted[1]
             pasted_jd = True
-        elif body and has_qualification_heading(body):
+        elif body and looks_like_posting(body):
             request_text, jd = (opening.strip(), body) if starts_with_request else (match_request, message)
             pasted_jd = True
-        elif body and not starts_with_request and (pending == "jd" or has_qualification_heading(opening)):
+        elif body and not starts_with_request and (pending == "jd" or looks_like_posting(opening)):
             request_text, jd = match_request, message
             pasted_jd = True
         elif pending == "jd" and jd and re.fullmatch(r"(?:here (?:it is|you go)|use this|this one|here's the jd)[.!]?", message, re.I):
@@ -303,13 +323,14 @@ def create_app(db=None, coach=None):
         if (company and last_company and company.casefold() != last_company.casefold()
                 and not (job_setup or pasted_jd) and jd in {None, initial.get("jd", "")}):
             jd = ""
-        sections = read(resume_version(resume, initial["active"]))["sections"]
+        saved = read(resume_version(resume, initial["active"]))
+        sections = saved["sections"]
         if section and (not section.isdecimal() or not 0 <= int(section) < len(sections)):
             raise HTTPException(422, "Choose a section from this resume.")
         changes = job_changes(initial, company, jd)
         state = {**initial, **changes}
         base, revision = state["active"], state.get("job_revision", 0)
-        baseline = sections if base == 1 else read(resume_version(resume, 1))["sections"]
+        baseline = version_evidence(resume, base, saved)
         previous = None
         same_context = last.get("job_revision", 0) == revision and last.get("base") == base
         if same_context and last.get("proposal"):
@@ -318,11 +339,16 @@ def create_app(db=None, coach=None):
                 previous = candidate
         selected = int(section) if section else choose_section(request_text, sections)
         if same_context and pending == "section":
-            label = message.casefold().rstrip(".!?").removeprefix("the ").removesuffix(" please").rstrip(",").removesuffix(" section")
+            label = re.split(r"[,.;!?]", message.casefold(), maxsplit=1)[0].strip()
+            label = label.removeprefix("the ").removesuffix(" please").removesuffix(" section")
             labels = {item["title"].casefold() for item in sections}
             named_section = choose_section(label, sections) if label in labels | {
                 "experience", "skills", "summary", "projects", "education"} else None
-            if named_section is not None or (section and message.casefold().rstrip(".!") in {"this one", "this section", "yes"}):
+            bullet = requested_bullet(message, label)
+            if bullet is not None and LEAD_REQUEST.search(pending_request or ""):
+                selected = named_section if named_section is not None else selected
+                request_text = f"Lead with bullet {bullet}"
+            elif named_section is not None or (section and message.casefold().rstrip(".!") in {"this one", "this section", "yes"}):
                 selected = named_section if named_section is not None else selected
                 request_text = pending_request
         if selected is None and re.search(r"\b(tailor|optimi[sz]e)\b", request_text, re.I):
@@ -357,11 +383,10 @@ def create_app(db=None, coach=None):
                                     job_input={"jd": jd, "company": company or ""})
         if result.section is not None:
             selected = result.section
+        match = match_snapshot(revision, state.get("company", ""), result.matches, result.score)
         data = {
             "message": message, "answer": result.answer, "agents": result.agents,
-            "sources": result.sources, "matches": [{**item, "evidence": item["evidence"][:1000]} for item in result.matches],
-            "score": result.score,
-            "company": state.get("company", ""), "job_revision": revision, "base": base,
+            "sources": result.sources, **match, "base": base,
             "section": selected, "confirmed": confirmed, "metrics": metrics,
             "needs_fact": result.needs_fact,
             "created": firestore.SERVER_TIMESTAMP,
@@ -369,7 +394,7 @@ def create_app(db=None, coach=None):
         if job_setup:
             data["job_setup"] = True
         if result.score is not None:
-            changes["job_match"] = {key: data[key] for key in ("job_revision", "score", "company", "matches")}
+            changes["job_match"] = match
         elif confirmed and initial.get("job_match"):
             changes["job_match"] = {**initial["job_match"], "needs_refresh": True}
         if result.clarification or result.needs_fact:

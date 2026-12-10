@@ -45,7 +45,7 @@ Open [the local workshop](http://127.0.0.1:8794/). On macOS or Linux, use `pytho
 
 1. Choose **Try sample resume** or upload a PDF or DOCX. Check the import receipt for pages read with OCR.
 2. Paste a JD and click **Compare resume**. The sample shows FastAPI and Python evidence with a Kubernetes gap. If a course fits, Express Learning opens over the match result. Close it and click **Continue to chat**.
-3. Choose **Strengthen action verbs**, request a shorter bullet, or ask **Optimize my resume for Google**. To try all three agents together, set the company to Google and ask **Research Google and tailor my experience to this JD. Start the rollout bullet with Reviewed.**
+3. Choose **Strengthen action verbs**, request a shorter bullet, or ask **Optimize my resume for Google**. For a company-only or wording request, use **Open resume chat without a job description**. To try all three agents together, set the company to Google and ask **Research Google and tailor my experience to this JD. Start the rollout bullet with Reviewed.**
 4. Open **Review proposal**, check the original evidence, and select the changes you want. Click **Apply edit**. Reload to see the saved version, then use **Download** to get an editable DOCX or a PDF. Both use the same single-column layout and the selected saved version.
 
 ## Architecture
@@ -58,13 +58,21 @@ Open [the local workshop](http://127.0.0.1:8794/). On macOS or Linux, use `pytho
 | [`storage.py`](storage.py) | Firestore stores the job context, turns, proposals and immutable saved versions. Apply checks the base version and job revision before saving the selected edits. |
 | [`learning.py`](learning.py) + [`resume_export.py`](resume_export.py) | Curated course lookup from match evidence. Generate DOCX and PDF from the saved section text. |
 
-JD matching uses local BGE embeddings and Qdrant to find related resume evidence. A fixed rubric computes coverage against required qualifications. Company lookup receives the company and role. The rewrite step sees the relevant source, candidate-confirmed facts and matching requirements. For known wording changes, Python can draft the edit directly. For example, the app can turn “Led a rollout” into “Spearheaded a rollout” and can use “Pioneered” when the source says the candidate originated the work.
+Company lookup receives the company and role. The rewrite step receives the relevant source, candidate-confirmed facts and matching requirements. Common changes such as leading with an existing contribution use Python.
+
+## How the match score works
+
+1. Parse and deduplicate up to 18 qualifications, prioritizing required ones. Headings, bullets, and phrases such as “must have” identify requirements. Preferred qualifications appear in the evidence list and stay outside the score.
+2. Assign one point for direct support, half a point for partial evidence, and zero for a gap. Local BGE embeddings and Qdrant surface related lines for partial evidence. An **and** requirement needs each part, and an **or** group needs one alternative. The evidence panel shows the line behind each result.
+3. Divide the points by the number of required qualifications and multiply by 100. If three requirements are supported, partial and missing respectively, coverage is `(1 + 0.5 + 0) / 3 × 100 = 50%`.
+
+Each saved version keeps its display text and the evidence used for matching. A correction saved through **Edit extracted text** updates that section’s evidence and refreshes the score. Generated wording keeps the underlying evidence. This score measures evidence for the selected posting.
 
 ## Express Learning
 
-I added Express Learning so a candidate has a next step when the match shows a gap. The popup pairs specific, trainable gaps with courses and a practice task. Its projection shows the coverage the candidate could reach by demonstrating those skills. Remaining qualifications stay visible.
+I added Express Learning so a candidate has a next step when the match shows a gap. The popup pairs specific, trainable gaps with courses and a practice task. The catalogue includes topics from sales, marketing, HR, education, customer support, design, IT, accounting and healthcare. Its projection shows the coverage the candidate could reach by demonstrating those skills. Gaps without a course stay visible under **Requirement evidence**.
 
-An approved [Coursera affiliate integration](https://www.coursera.org/about/affiliates) could turn relevant referrals into commission on eligible purchases. The current links go directly to the provider. Enrollment figures shown on cards come from provider listings.
+An approved [Coursera affiliate integration](https://www.coursera.org/about/affiliates) could turn relevant referrals into commission on eligible purchases. **View course on Coursera** opens the provider listing. Course cards show rounded enrollment figures when Coursera reports them.
 
 ## Verification and AI use
 
@@ -75,4 +83,4 @@ With Firestore running and `FIRESTORE_EMULATOR_HOST` set:
 .\.venv\Scripts\python -m pytest -q
 ```
 
-[Verification](VERIFICATION.md) records the tested workflows and limits. [Responsible Use of AI](RESPONSIBLE_AI.md) describes where I used assistance and how the app handles model output.
+[Verification](VERIFICATION.md) records the tested workflows and limits. [Responsible Use of AI](RESPONSIBLE_AI.md) describes my use of assistance and how the app handles model output. The private submission bundle records the commit used for the demo, CI and chat trace.

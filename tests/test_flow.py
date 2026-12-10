@@ -77,6 +77,51 @@ def test_job_match_unlocks_chat_and_is_kept_after_apply(browser):
     assert "0%</strong> JD evidence coverage" in reloaded and 'id="message"' in reloaded
 
 
+def test_company_only_chat_is_available_after_upload(browser):
+    path = upload(browser)
+    assert 'href="?chat=1#conversation"' in browser.get(path).text
+    assert 'id="message"' in browser.get(f"{path}?chat=1").text
+
+
+def test_headingless_posting_from_chat_scores_only_requirements(browser):
+    path = upload(browser)
+    posting = ("Customer Success Engineer\nAbout us\nWe build customer support software.\n"
+               "You will lead technical onboarding.\nMust have experience with FastAPI.\n"
+               "Docker is preferred.\nApply by Friday.")
+    assert browser.post(f"{path}/chat", data={"message": posting}).status_code == 303
+    page = browser.get(path).text
+    assert "100%</strong> JD evidence coverage" in page
+    assert "Must have experience with FastAPI." in page
+    assert "Docker is preferred." in page
+    assert "Review proposal" not in page
+
+
+def test_natural_request_can_lead_with_an_existing_contribution(browser):
+    path = browser.post("/resumes/sample").headers["location"]
+    response = browser.post(f"{path}/chat", data={"message": "Can you bring the log-review contribution to the forefront?"})
+    assert response.status_code == 303
+    page = browser.get(path).text
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)">Review proposal', page)
+    assert proposal
+    assert "Reviewed logs to support a FastAPI rollout." in browser.get(proposal[1]).text
+    assert browser.post(f"{proposal[1]}/apply").status_code == 303
+    assert "Reviewed logs to support a FastAPI rollout." in browser.get(path).text
+
+
+def test_short_bullet_reply_resolves_a_lead_with_clarification(browser):
+    path = browser.post("/resumes/sample").headers["location"]
+    browser.post(f"{path}/chat", data={"message": "Can you bring the work to the forefront?"})
+    assert "Which bullet should lead?" in browser.get(path).text
+    browser.post(f"{path}/chat", data={"message": "Experience, bullet 1"})
+    assert "Review proposal" in browser.get(path).text
+
+
+def test_question_about_leading_with_a_bullet_does_not_propose_an_edit(browser):
+    path = browser.post("/resumes/sample").headers["location"]
+    browser.post(f"{path}/chat", data={"message": "Why should I move my log review to the front?"})
+    assert "Review proposal" not in browser.get(path).text
+
+
 @pytest.mark.parametrize("jd", ["  ", "Preferred Qualifications\n- Docker"])
 def test_job_setup_keeps_an_existing_match_when_the_new_jd_is_invalid(browser, jd):
     path = upload(browser)

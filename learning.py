@@ -118,6 +118,46 @@ COURSE_CATALOGUE = {
         "Covers transportation, warehousing, and inventory in logistics networks.",
         "Map the delivery and storage steps for a fictional product, with one cost and service trade-off.", "389,000+",
     ),
+    ("customer service", "customer support", "customer care"): Course(
+        "Customer Service Fundamentals", "Knowledge Accelerators", "customer-service-fundamentals",
+        "Practice listening, diagnosing customer problems, and setting expectations.",
+        "Write a response to a delayed-order complaint, plus the notes you would hand off to a teammate.", "64,000+",
+    ),
+    ("recruiting", "employee recruitment", "talent acquisition", "employee onboarding"): Course(
+        "Recruiting, Hiring, and Onboarding Employees", "University of Minnesota", "recruiting-hiring-onboarding-employees",
+        "Covers sourcing, candidate selection, and onboarding.",
+        "Draft an interview scorecard and a first-week onboarding plan for a fictional role.", "188,000+",
+    ),
+    ("ux research", "user experience research", "usability testing"): Course(
+        "Conduct UX Research and Test Early Concepts", "Google", "conduct-ux-research",
+        "Covers planning usability studies and turning observations into design changes.",
+        "Test a simple prototype and summarize one usability issue and the change you would make.", "350,000+",
+    ),
+    ("online teaching", "online instruction", "online lesson design"): Course(
+        "Teaching Online: Design Engaging Digital Lessons", "UNSW Sydney", "teach-online",
+        "Covers the design of digital lessons, activities, and assessments.",
+        "Draft a short online lesson with one activity and a way to check understanding.", "202,000+",
+    ),
+    ("technical support", "it support", "it troubleshooting"): Course(
+        "Technical Support Fundamentals", "Google", "technical-support-fundamentals",
+        "Covers operating systems, networking basics, and troubleshooting.",
+        "Write a troubleshooting checklist for a fictional laptop that cannot connect to Wi-Fi.", "2,440,000+",
+    ),
+    ("cybersecurity fundamentals", "cybersecurity basics", "cybersecurity"): Course(
+        "Foundations of Cybersecurity", "Google", "foundations-of-cybersecurity",
+        "Covers common security risks, defensive controls, and security ethics.",
+        "Make a risk-and-control worksheet for a fictional team that handles customer data.", "1,960,000+",
+    ),
+    ("tableau", "tableau visualization", "tableau data visualization"): Course(
+        "Fundamentals of Visualization with Tableau", "UC Davis", "data-visualization-tableau",
+        "Covers chart selection and visual analysis in Tableau.",
+        "Build a Tableau view from public data and annotate the main finding.", "280,000+",
+    ),
+    ("bookkeeping", "bookkeeping fundamentals"): Course(
+        "Bookkeeping basics", "Intuit", "bookkeeping-basics",
+        "Covers the accounting cycle and recording transactions.",
+        "Post a week of fictional transactions to a ledger and produce a trial balance.", "404,000+",
+    ),
 }
 COURSES_BY_SKILL = {skill: course for aliases, course in COURSE_CATALOGUE.items() for skill in aliases}
 

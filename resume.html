@@ -210,7 +210,7 @@
     .learning-header h2 { margin: 0; font-size: 1.3rem; }
     .learning-header button { min-height: 2.4rem; }
     .learning-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 1rem 0 .6rem; border-radius: .55rem; overflow: hidden; }
-    .learning-scores > div { padding: .75rem .85rem; background: var(--canvas); }
+    .learning-scores > div { display: grid; grid-template-rows: 1fr auto; padding: .75rem .85rem; background: var(--canvas); }
     .learning-scores > div + div { background: var(--soft); color: var(--accent-dark); }
     .learning-scores dt { font-size: .85rem; font-weight: 600; }
     .learning-scores dd { margin: .15rem 0 0; font-size: 1.9rem; line-height: 1.15; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -220,6 +220,13 @@
     .learning-list h3 { margin: .25rem 0 .15rem; font-size: 1rem; }
     .learning-list p { margin: 0 0 .35rem; }
     .learning-list summary { font-size: .875rem; }
+    .course-heading, .course-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .7rem; }
+    .learning-list .course-enrollment {
+      margin-inline-start: auto; padding: .2rem .5rem; border-radius: .4rem;
+      background: #fff2df; color: #67401c; font-size: .8rem; font-weight: 650;
+    }
+    .course-actions { justify-content: space-between; align-items: center; margin-top: .5rem; }
+    .course-actions .button-link { flex: none; }
     .composer { padding: .85rem 1.25rem 1.25rem; }
     .composer .field:first-child { margin-top: 0; }
     .composer textarea { min-height: 4.5rem; }
@@ -296,8 +303,8 @@
     {{ before_after(before, after) }}
   </details>
 {% endmacro %}
-{% macro requirement_evidence(rows) %}
-  <details class="job-evidence"><summary>Requirement evidence</summary>
+{% macro requirement_evidence(rows, expanded=false) %}
+  <details class="job-evidence"{% if expanded %} open{% endif %}><summary>Requirement evidence</summary>
     <ul class="evidence-list">
       {% for item in rows %}
         <li><strong>{{ item.status }}</strong> · {{ item.requirement }}{% if item.preferred %} (preferred){% endif %}
@@ -440,12 +447,14 @@
           <h2 id="job-heading">Job match{% if job_match.company %} · {{ job_match.company }}{% endif %}</h2>
           <p class="match-value"><strong>{{ job_match.score }}%</strong> JD evidence coverage</p>
           <p class="meta">How much of the job’s required qualifications your resume and confirmed facts support.</p>
+          {% if job_match.note %}<p class="meta">{{ job_match.note }}</p>{% endif %}
           <div class="match-actions">
             <a class="button-link" href="#conversation">Continue to chat</a>
             {% if courses %}<a href="#express-learning" data-learning-open aria-haspopup="dialog">Explore skill gaps</a>{% endif %}
           </div>
           {% if needs_refresh %}<p class="meta">Compare again to include your latest confirmed facts.</p>{% endif %}
-          {{ requirement_evidence(job_match.matches) }}
+          {% set required_gaps = job_match.matches | rejectattr('preferred') | rejectattr('status', 'equalto', 'Supported') | list %}
+          {{ requirement_evidence(job_match.matches, required_gaps and not courses and not needs_refresh) }}
           <details class="job-edit"{% if job_error %} open{% endif %}><summary>Change job description</summary>
         {% else %}
           <h2 id="job-heading">Add a job description</h2>
@@ -465,6 +474,7 @@
           </div>
           <button data-pending="Comparing resume…">Compare resume</button>
         </form>
+        {% if not job_match and not chat_ready %}<p class="meta"><a href="?chat=1#conversation">Open resume chat without a job description</a></p>{% endif %}
         {% if job_match %}</details>{% endif %}
       </section>
       {% if chat_ready %}
@@ -556,11 +566,18 @@
           <ul class="learning-list">
           {% for requirement, course in courses %}
             <li>
-              <p class="meta">Skill gap · {{ requirement }}</p>
-              <h3><a href="{{ course.url }}" target="_blank" rel="noopener noreferrer">{{ course.title }}</a></h3>
-              <p class="meta">{{ course.provider }}{% if course.enrollment %} · {{ course.enrollment }} learners enrolled, as reported by Coursera{% endif %}</p>
+              <div class="course-heading">
+                <p class="meta">Skill gap · {{ requirement }}</p>
+                {% if course.enrollment %}<p class="course-enrollment">{{ course.enrollment }} learners enrolled</p>{% endif %}
+              </div>
+              <h3>{{ course.title }}</h3>
+              <p class="meta">{{ course.provider }}{% if course.enrollment %} · Enrollment reported by Coursera{% endif %}</p>
               <p>{{ course.covers }}</p>
-              <details><summary>Practice task</summary><p>{{ course.practice }}</p></details>
+              <div class="course-actions">
+                <details><summary>Practice task</summary><p>{{ course.practice }}</p></details>
+                <a class="button-link subtle" href="{{ course.url }}" target="_blank" rel="noopener noreferrer"
+                   aria-label="View course on Coursera: {{ course.title }}">View course on Coursera</a>
+              </div>
             </li>
           {% endfor %}
           </ul>

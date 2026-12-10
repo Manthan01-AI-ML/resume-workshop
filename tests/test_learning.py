@@ -1,4 +1,7 @@
+import re
+
 from fastapi.testclient import TestClient
+from google.cloud import firestore
 from google.cloud.firestore import Client
 import pytest
 
@@ -42,6 +45,14 @@ def check_match(client, path, jd=None):
     ("Medical terminology", "Medical Terminology I"),
     ("Supply chain logistics", "Supply Chain Logistics"),
     ("Microsoft Power BI", "Visualization for Data Analysis with Power BI"),
+    ("Customer support", "Customer Service Fundamentals"),
+    ("Recruiting", "Recruiting, Hiring, and Onboarding Employees"),
+    ("Understanding of UX research", "Conduct UX Research and Test Early Concepts"),
+    ("Basic knowledge of online teaching", "Teaching Online: Design Engaging Digital Lessons"),
+    ("Fundamentals of technical support", "Technical Support Fundamentals"),
+    ("Cybersecurity fundamentals", "Foundations of Cybersecurity"),
+    ("Tableau", "Fundamentals of Visualization with Tableau"),
+    ("Foundational knowledge of bookkeeping", "Bookkeeping basics"),
 ])
 def test_express_learning_uses_the_missing_skill(sample, requirement, course):
     client, path = sample
@@ -85,6 +96,76 @@ def test_express_learning_switches_with_the_jd_and_survives_reload(sample):
     assert "Close skill gaps with Express learning" not in check_match(client, path, "Python")
 
 
+def test_applied_manual_corrections_refresh_coverage_and_courses(sample):
+    client, path = sample
+    assert "67%</strong> JD evidence coverage" in check_match(client, path)
+
+    def apply_skills(version, text):
+        preview = client.post(path + "/preview", data={"base": version, "section": 2, "text": text})
+        assert preview.status_code == 303
+        assert client.post(preview.headers["location"] + "/apply").status_code == 303
+        return client.get(path).text
+
+    assert "100%</strong> JD evidence coverage" in apply_skills(1, "Python\nFastAPI\nKubernetes")
+    assert "Close skill gaps with Express learning" not in client.get(path).text
+    assert "67%</strong> JD evidence coverage" in apply_skills(2, "Python\nFastAPI")
+    assert "Fundamentals of Kubernetes Deployment" in check_match(client, path)
+
+
+def test_rephrasing_does_not_create_new_match_evidence(sample):
+    client, path = sample
+    jd = "Required Qualifications\n- Built Python scripts\n- FastAPI"
+    assert "50%</strong> JD evidence coverage" in check_match(client, path, jd)
+    assert client.post(path + "/chat", data={"message": "Use stronger action verbs in my Experience."}).status_code == 303
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)">Review proposal', client.get(path).text)
+    assert proposal
+    assert "Built Python scripts" in client.get(proposal[1]).text
+    assert client.post(proposal[1] + "/apply").status_code == 303
+    assert "50%</strong> JD evidence coverage" in check_match(client, path)
+
+
+def test_older_saved_corrections_remain_match_evidence(sample):
+    client, path = sample
+    db = Client(project="demo-careerflow-test")
+    resume = db.collection("resumes").document(path.rsplit("/", 1)[1])
+    assert "67%</strong> JD evidence coverage" in check_match(client, path)
+    old_match = resume.get().to_dict()["job_match"]
+    old_match.pop("evidence_current", None)
+    preview = client.post(path + "/preview", data={"base": 1, "section": 2,
+                                                  "text": "Python\nFastAPI\nKubernetes"})
+    assert client.post(preview.headers["location"] + "/apply").status_code == 303
+    resume.collection("versions").document("2").update({"evidence": firestore.DELETE_FIELD})
+    resume.update({"job_match": old_match})
+    assert "100%</strong> JD evidence coverage" in client.get(path).text
+    assert resume.get().to_dict()["job_match"]["score"] == 100
+
+
+@pytest.mark.parametrize("posting", [
+    "Developer\n- Python\n- FastAPI\n- Docker is preferred.",
+    "Developer\n- Must have experience with\n  FastAPI.\n- Python\n- Docker is preferred.",
+    "Developer\nAbout us\nWe build APIs.\nExperience with FastAPI is required.\n"
+    "Python is required.\nPreferred Qualifications\nDocker",
+])
+def test_headings_optional_and_required_lines_can_mix(posting):
+    rows, score = match_jd(posting, [{"text": "Python\nFastAPI"}], [], None)
+    assert score == 100
+    assert [row["status"] for row in rows] == ["Supported", "Supported", "Evidence missing"]
+    assert rows[-1]["preferred"]
+
+
+@pytest.mark.parametrize(("skills", "coverage"), [
+    ("Python", 50),
+    ("HubSpot", 50),
+    ("Python\nHubSpot", 100),
+    ("Python\nSalesforce", 100),
+    ("FastAPI", 0),
+])
+def test_score_requires_each_part_of_a_mixed_requirement(skills, coverage):
+    rows, score = match_jd("Required Qualifications\n- Python and (Salesforce or HubSpot)",
+                           [{"text": skills}], [], None)
+    assert len(rows) == 1 and score == coverage
+
+
 def test_new_confirmation_hides_old_suggestions_until_match_is_refreshed(sample):
     client, path = sample
     assert "Fundamentals of Kubernetes Deployment" in check_match(client, path)
@@ -124,7 +205,25 @@ def test_match_opens_the_learning_results_automatically(sample):
     assert response.headers["location"] == path + "#express-learning"
     result = client.get(path).text
     assert 'id="express-learning"' in result
-    assert "20,000+ learners enrolled, as reported by Coursera" in result
+    assert "20,000+" in result and "Enrollment reported by Coursera" in result
+
+
+def test_course_card_shows_the_provider_action_and_available_enrollment(sample):
+    client, path = sample
+    page = check_match(client, path, "Required Qualifications\n- Customer support\n- GA4")
+    assert page.count(">View course on Coursera</a>") == 2
+    assert page.count('class="course-enrollment"') == 1
+    assert "64,000+ learners enrolled" in page
+    assert "Enrollment reported by Coursera" in page
+
+
+def test_uncatalogued_required_gaps_are_expanded_on_the_match(sample):
+    client, path = sample
+    page = check_match(client, path, "Required Qualifications\n- Garden planning\n- Python")
+    assert '<details class="job-evidence" open>' in page
+    assert "Evidence missing</strong> · Garden planning" in page
+    assert "Supported</strong> · Python" in page
+    assert 'id="learning-dialog"' not in page
 
 
 def test_guided_course_popup_recomputes_for_the_submitted_role(sample):
@@ -161,6 +260,7 @@ def test_guided_course_popup_recomputes_for_the_submitted_role(sample):
     ("GA4", "Google Analytics 4", True),
     ("Built dashboards in Power BI", "Microsoft Power BI", True),
     ("Google Analytics 4", "GA4", True),
+    ("Planned usability testing with eight participants.", "Foundational knowledge of usability testing", True),
 ])
 def test_skill_evidence_prevents_irrelevant_training(resume_skill, requirement, supported):
     rows, score = match_jd(requirement, [{"text": resume_skill}], [], None)

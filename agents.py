@@ -282,6 +282,18 @@ REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have", 
                      "what we're looking for", "what you bring"}
 PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "good to have",
                       "good to have (not required)", "bonus"}
+REQUIREMENT_PREFIX = re.compile(
+    r"^(?:(?:you\s+)?(?:must (?:have|bring)|(?:will )?need(?: to have)?|should have)\s+|"
+    r"(?:required|must-have|preferred|nice to have)\s*:\s*|"
+    r"(?:we (?:require|expect))\s+)", re.I,
+)
+REQUIREMENT_SUFFIX = re.compile(r"\s+(?:(?:is|are)\s+)?(?:required|preferred|a plus)\.?$", re.I)
+
+
+def explicit_requirement(line):
+    text = BULLET.sub("", line.strip(), count=1)
+    return (REQUIREMENT_PREFIX.match(text) or REQUIREMENT_SUFFIX.search(text)
+            or re.match(r"^\d+\+?\s+years?\s+(?:of\s+)?experience\b", text, re.I))
 
 
 def qualification_heading(line):
@@ -292,24 +304,43 @@ def has_qualification_heading(text):
     return any(qualification_heading(line) in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in text.splitlines())
 
 
+def looks_like_posting(text):
+    return has_qualification_heading(text) or any(explicit_requirement(line) for line in text.splitlines())
+
+
 def qualification_lines(jd):
     lines = jd.splitlines()
     start = next((index for index, line in enumerate(lines)
                   if qualification_heading(line) in REQUIRED_HEADINGS), None)
     if start is None:
-        bullets = [index for index, line in enumerate(lines) if BULLET.match(line)]
-        headings = any(qualification_heading(line) in PREFERRED_HEADINGS for line in lines)
-        if len(bullets) >= 2 and not headings:
-            for index, end in zip(bullets, bullets[1:] + [len(lines)]):
-                line = lines[index]
-                indent = len(line) - len(line.lstrip())
-                for following in lines[index + 1:end]:
-                    if not following.strip() or len(following) - len(following.lstrip()) <= indent:
-                        break
-                    line += " " + following.strip()
-                yield line
+        clauses = []
+        indent = None
+        for line in lines:
+            width = len(line) - len(line.lstrip())
+            if BULLET.match(line):
+                clauses.append(line.strip())
+                indent = width
+            elif line.strip() and indent is not None and width > indent:
+                clauses[-1] += " " + line.strip()
+            else:
+                indent = None
+                clauses.extend(re.split(r";|(?<=[.!?])\s+(?=[A-Z])", line.strip()))
+        preferred = any(qualification_heading(line) in PREFERRED_HEADINGS for line in clauses)
+        explicit = [line for line in clauses if explicit_requirement(line)]
+        if preferred or any(BULLET.match(line) for line in clauses) or any(
+                not re.search(r"\b(?:preferred|nice to have|a plus)\b", line, re.I) for line in explicit):
+            optional = False
+            for line in clauses:
+                if not line or qualification_heading(line) in {"how to apply", "benefits", "about us"}:
+                    optional = False
+                    continue
+                if qualification_heading(line) in PREFERRED_HEADINGS:
+                    optional = True
+                    yield line
+                elif explicit_requirement(line) or BULLET.match(line) or optional:
+                    yield line
             return
-        yield from re.split(r"\n|;|(?<=[.!?])\s+(?=[A-Z])", "\n".join(lines))
+        yield from clauses
         return
     # Long postings have introductory and application material outside the qualifications.
     pending = ""
@@ -339,8 +370,15 @@ def qualification_lines(jd):
 
 SKILL_PREFIX = re.compile(
     r"^(?:(?:hands-on |practical )?experience (?:with|in|using)|proficien(?:cy|t) in|"
-    r"(?:working )?knowledge of|(?:basic )?familiarity with|familiar with)\s+", re.I,
+    r"(?:(?:basic|working|foundational) )?(?:knowledge|understanding) of|"
+    r"(?:basics|fundamentals) of|(?:basic )?familiarity with|familiar with)\s+", re.I,
 )
+
+
+def skill_groups(alternatives):
+    expression = " or ".join(alternatives)
+    groups = re.split(r"\s+and\s+(?![^()]*\))", expression, flags=re.I)
+    return [tuple(filter(None, map(normalized, re.split(r"\s+or\s+", group, flags=re.I)))) for group in groups]
 
 
 def requirements(jd):
@@ -359,13 +397,15 @@ def requirements(jd):
             continue
         if line.endswith(":") or len(line) > 350:
             continue
-        option = SKILL_PREFIX.sub("", line)
+        option = REQUIREMENT_PREFIX.sub("", REQUIREMENT_SUFFIX.sub("", line))
+        option = SKILL_PREFIX.sub("", option)
         options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
-        optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional)\b", line, re.I))
-        key = tuple(sorted(normalized(option) for option in options))
+        optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional|a plus)\b", line, re.I))
+        key = tuple(sorted(tuple(sorted(group)) for group in skill_groups(options)))
         if key not in rows or (rows[key][2] and not optional):
             rows[key] = (line, options, optional)
-    return list(rows.values())[:18]
+    items = list(rows.values())
+    return sorted(items, key=lambda item: item[2])[:18] if len(items) > 18 else items
 
 
 def semantic_neighbors(rows, evidence, embed):
@@ -548,14 +588,14 @@ def match_jd(jd, baseline, facts, embed):
     for (label, alternatives, preferred), nearby in zip(rows, neighbors):
         direct, related = qualification_evidence(label, resume_lines + facts)
         direct = direct or action_evidence(label, action_lines, context)
-        needs_all = len(alternatives) == 1 and bool(re.search(r"\s+and\s+", alternatives[0], re.I))
-        skills = re.split(r"\s+and\s+", alternatives[0], flags=re.I) if needs_all else alternatives
-        terms = list(filter(None, map(normalized, skills)))
+        groups = skill_groups(alternatives)
+        terms = [term for group in groups for term in group]
         hits = [next((line for line, positive in exact_lines
-                      if f" {term} " in positive or (term in SKILL_ALIASES and f" {SKILL_ALIASES[term]} " in positive)), "")
-                for term in terms]
-        supported = all(hits) if needs_all and hits else any(hits)
-        evidence_text = "\n".join(dict.fromkeys(filter(None, hits))) if needs_all else next(filter(None, hits), "")
+                      if any(f" {term} " in positive or f" {SKILL_ALIASES.get(term, term)} " in positive
+                             for term in group)), "")
+                for group in groups]
+        supported = all(hits)
+        evidence_text = "\n".join(dict.fromkeys(filter(None, hits)))
         label_words = set(words(label)) - MATCH_FILLER
         wanted_actions = claim_terms(label).intersection(ACTION_TERMS)
         nearest = next((line for line in nearby if any(
@@ -716,6 +756,46 @@ def action_first(line):
             "documenting": "Documented", "monitoring": "Monitored"}[action.casefold()]
     return Rewrite(after=f"{verb} {detail} to support {project}.",
                    reason="Leads with the existing contribution, in line with the hiring guidance.")
+
+
+LEAD_REQUEST = re.compile(
+    r"^(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:(?:bring|move|put|pull|shift)\s+(.{1,100}?)\s+(?:to the (?:front|forefront|top)|up (?:front|top)|first)\b"
+    r"|lead with\s+(.{1,100}?)[.!?]*$)", re.I,
+)
+
+
+def lead_with(text, target, title):
+    lines = text.splitlines()
+    bullets = [i for i, line in enumerate(lines) if BULLET.match(line)]
+    number = requested_bullet(target, title)
+    if number is not None:
+        choices = bullets[number - 1:number] if number > 0 else []
+    else:
+        def topic_terms(line):
+            return {word.removesuffix("s") for word in normalized(line).split()
+                    if word not in MATCH_FILLER | {"bullet", "line", "contribution"}}
+
+        query = topic_terms(target)
+        overlap = {i: len(query & topic_terms(lines[i])) for i in bullets}
+        best = max(overlap.values(), default=0)
+        choices = [i for i, count in overlap.items() if count == best and best]
+    if len(choices) != 1:
+        return None
+    focus = choices[0]
+    source = lines[focus]
+    opening = action_first(source)
+    first = focus
+    while first > 0 and BULLET.match(lines[first - 1]):
+        first -= 1
+    if opening:
+        lines[focus] = BULLET.match(source)[0] + opening.after
+    if first != focus:
+        lines.insert(first, lines.pop(focus))
+    after = "\n".join(lines)
+    if after != text:
+        return Draft(after, "Leads with the requested contribution while keeping it under the same role.", source), first
+    return None
 
 
 WORDING_EQUIVALENTS = (
@@ -918,6 +998,9 @@ class ResumeCoach:
             return default, metrics
         if choice.intent == "edit":
             default.answer = "Which section or bullet would you like me to change, and what do you want to improve?"
+            if re.search(r"\b(?:my|this|the) (?:resume|bullet|summary|section|experience|skills|wording)\b",
+                         state["message"], re.I):
+                default.clarification = "section"
             return default, metrics
         if choice.intent == "research" and not re.search(r"\b(?:hire|hiring|employer|company|interviews?)\b", state["message"], re.I):
             return default, metrics
@@ -961,11 +1044,14 @@ class ResumeCoach:
     def match(self, state):
         if not state["route"][0] or not state["jd"]:
             return [], None, ""
+        return self.score(state["jd"], state["original"], state["match_facts"])
+
+    def score(self, jd, evidence, facts):
         try:
-            rows, score = match_jd(state["jd"], state["original"], state["match_facts"], self.embed)
+            rows, score = match_jd(jd, evidence, facts, self.embed)
             return rows, score, ""
         except (httpx.HTTPError, OSError, ValueError, RuntimeError):
-            rows, score = match_jd(state["jd"], state["original"], state["match_facts"], None)
+            rows, score = match_jd(jd, evidence, facts, None)
             return rows, score, "Semantic lookup is unavailable. Showing exact evidence only.\n\n"
 
     def enhance(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
@@ -1010,12 +1096,13 @@ class ResumeCoach:
                 bulk_section = experience
         if verb_request and not requested_verb and section is not None and requested_bullet(message, current[section]["title"]) is None:
             bulk_section = section
-        wants_edit = bool(new_fact or refine_draft or verb_request or re.search(
+        lead_request = LEAD_REQUEST.search(follow_up)
+        wants_edit = bool(new_fact or refine_draft or verb_request or lead_request or re.search(
             r"\b(?:add|remove|rewrite|rephrase|shorten|edit|improve|enhance|polish|refine|tailor|optimi[sz]e|"
             r"adapt|customi[sz]e|condense|trim|reorder|quantify|strengthen|update|fix|change|revise|simplify|tighten|"
             r"replace|in place of|state that|make .{1,80} (?:more|shorter|clearer|simpler|positive))\b", message, re.I))
-        if re.search(r"\b(?:(?:don['’]t|do not) (?:edit|change|rewrite|apply)|research only)\b|"
-                     r"\bwithout (?:editing|changing|rewriting|applying)\b(?: (?:my|the|this) (?:resume|cv|draft)\b|(?=[.!?]|$))",
+        if re.search(r"\b(?:(?:don['’]t|do not) (?:edit|change|rewrite|apply|move|bring|put|pull|shift)|research only)\b|"
+                     r"\bwithout (?:editing|changing|rewriting|applying|moving)\b(?: (?:my|the|this) (?:resume|cv|draft)\b|(?=[.!?]|$))",
                      message, re.I):
             wants_edit = False
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
@@ -1069,6 +1156,21 @@ class ResumeCoach:
                         r"(?:kuch bhi )?samajh nahi aaya|i(?: am|'m) confused|(?:no,? )?i haven['’]t (?:chosen|picked) one(?: yet)?",
                         follow_up,
                     )
+        elif lead_request and not new_fact:
+            if section is None:
+                section = choose_section("experience", current)
+            proposal = None
+            if section is not None:
+                title, text = current[section]["title"], current[section]["text"]
+                proposal = lead_with(text, lead_request[1] or lead_request[2], title)
+            if proposal:
+                agents.append("Section Enhancement")
+                result.section = section
+                result.draft, result.focus = proposal
+                result.answer += "Review the proposed change before applying it."
+            else:
+                result.answer += "Which bullet should lead? Give me its number and the section name."
+                result.clarification = "section"
         elif bulk_section is not None and not new_fact:
             agents.append("Section Enhancement")
             result.section = bulk_section
