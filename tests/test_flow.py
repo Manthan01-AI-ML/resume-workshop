@@ -140,6 +140,47 @@ def test_resume_question_identifies_a_missing_skill_without_guessing(browser):
     assert "Review proposal" not in page
 
 
+def test_resume_question_retrieves_a_paraphrase_as_related_evidence():
+    from agents import ResumeCoach
+
+    source = "Resolved customer tickets using Zendesk."
+    sections = [
+        {"title": "Experience", "text": f"- {source}\n- Never used Kubernetes for customer support."},
+        {"title": "Skills", "text": "Docker"},
+    ]
+
+    def embed(texts):
+        vectors = {source: [1.0, 0.0], "customer support": [0.95, 0.05]}
+        return [vectors.get(text, [0.0, 1.0]) for text in texts]
+
+    result, metrics = ResumeCoach(embed=embed).respond(
+        "What evidence do I have for customer support?", "", "", None, sections, sections, {}, None, [],
+    )
+    assert [item["text"] for item in result.evidence] == [source]
+    assert "related" in result.answer.casefold()
+    assert metrics["model_calls"] == 0
+
+
+def test_paraphrase_retrieval_preserves_the_named_tool():
+    from agents import ResumeCoach
+
+    sections = [{"title": "Experience", "text": "- Built FastAPI dashboards for Grafana reporting exports."}]
+    result, _ = ResumeCoach(embed=lambda texts: [[1.0] for _ in texts]).respond(
+        "What evidence do I have for Salesforce dashboards?", "", "", None, sections, sections, {}, None, [],
+    )
+    assert not result.evidence and "I don’t see evidence" in result.answer
+
+
+def test_match_evidence_question_without_a_posting_asks_for_one():
+    from agents import ResumeCoach
+
+    sections = [{"title": "Skills", "text": "Python"}]
+    result, _ = ResumeCoach(embed=None).respond(
+        "Show me the evidence for my job match.", "", "", None, sections, sections, {}, None, [],
+    )
+    assert result.clarification == "jd"
+
+
 def test_short_answer_to_a_source_question_opens_the_grounded_path(browser):
     path = browser.post("/resumes/sample").headers["location"]
     browser.post(f"{path}/chat", data={"message": "Show me the evidence."})
@@ -1080,6 +1121,21 @@ def test_selection_question_has_a_short_evidence_based_answer(message):
     assert "Used FastAPI to run the candidate portal" in result.answer
     assert "Kubernetes" in result.answer and len(result.answer.split()) < 55
     assert result.draft is None and metrics["model_calls"] == 0
+
+
+def test_selection_answer_prefers_the_relevant_accomplishment_over_the_first_skill():
+    from agents import ResumeCoach
+
+    achievement = "Built a FastAPI queue that cut response time by 40%."
+    sections = [
+        {"title": "Skills", "text": "Python, FastAPI, Zendesk"},
+        {"title": "Experience", "text": f"- Used FastAPI to check routes.\n- {achievement}"},
+    ]
+    result, _ = ResumeCoach(embed=None).respond(
+        "Why would they select me?", "", "Python\nFastAPI\nKubernetes", None, sections, sections, {}, None, [],
+    )
+    assert achievement.rstrip(".") in result.answer
+    assert "Kubernetes" in result.answer and "Python, FastAPI, Zendesk" not in result.answer
 
 
 @pytest.mark.parametrize(("message", "intent", "section", "expected"), [

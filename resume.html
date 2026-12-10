@@ -500,7 +500,7 @@
             {% if turn.confirmed %}<p><strong>Candidate confirmation</strong><br>{{ turn.confirmed }}</p>{% endif %}
             <p class="copy"><strong>Assistant</strong><br>{{ turn.answer }}</p>
             {% if turn.score is not none %}
-              <p class="score"><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current %} · Previous context{% endif %}</p>
+              <p class="score"><strong>{{ turn.score }}% JD evidence coverage</strong>{% if turn.company %} · {{ turn.company }}{% endif %}{% if not is_current or (job_match and turn.get('rubric') != job_match.get('rubric')) %} · Previous context{% endif %}</p>
             {% endif %}
             {% if turn.proposal %}
               <p class="actions"><a class="button-link{% if not is_current %} subtle{% endif %}" href="/resumes/{{ resume_id }}/proposals/{{ turn.proposal }}">Review {% if not is_current %}previous {% endif %}proposal</a></p>

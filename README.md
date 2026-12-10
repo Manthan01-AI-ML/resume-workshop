@@ -55,6 +55,7 @@ Open [the local workshop](http://127.0.0.1:8794/). On macOS or Linux, use `pytho
 | [`app.py`](app.py) + [`resume.html`](resume.html) | FastAPI routes and server-rendered UI. Owns the upload, JD, chat, preview and download flow. A browser session owns each workspace. |
 | [`parsing.py`](parsing.py) + [`resume_structure.py`](resume_structure.py) | Read PDF text and DOCX paragraphs and tables. Run local English OCR on pages that need it. Organize the source into editable sections. |
 | [`agents.py`](agents.py) | LangChain routes clear requests with Python rules and asks the model for intent when phrasing is ambiguous. Company Research and JD Matching feed Section Enhancement. Google Careers and public job boards supply company context. |
+| [`job_requirements.py`](job_requirements.py) | Extract and deduplicate qualifications. Resolve grouped skill requirements against literal evidence. |
 | [`storage.py`](storage.py) | Firestore stores the job context, turns, proposals and immutable saved versions. Apply checks the base version and job revision before saving the selected edits. |
 | [`learning.py`](learning.py) + [`resume_export.py`](resume_export.py) | Curated course lookup from match evidence. Generate DOCX and PDF from the saved section text. |
 
@@ -62,15 +63,17 @@ Company lookup receives the company and role. The rewrite step receives the rele
 
 ## How the match score works
 
-1. Parse and deduplicate up to 18 qualifications, prioritizing required ones. Headings, bullets, and phrases such as “must have” identify requirements. Preferred qualifications appear in the evidence list and stay outside the score.
-2. Assign one point for direct support, half a point for partial evidence, and zero for a gap. Local BGE embeddings and Qdrant surface related lines for partial evidence. An **and** requirement needs each part, and an **or** group needs one alternative. The evidence panel shows the line behind each result.
+1. Parse and deduplicate up to 18 qualifications, prioritizing required ones. Headings, bullets, and phrases such as “must have” identify requirements. In a short posting such as “Support Engineer” followed by “Python is required” and “Kubernetes is required,” only those two qualifications count. Preferred qualifications stay outside the score.
+2. Assign one point for direct support, half a point for partial evidence, and zero for a gap. Local BGE embeddings and Qdrant surface related lines for partial evidence. An **and** requires each part. An **or** requires one complete alternative. For `(Python and SQL) or (Java and Go)`, evidence for Python and SQL earns full credit for one qualification. Python and Go alone earn partial credit.
 3. Divide the points by the number of required qualifications and multiply by 100. If three requirements are supported, partial and missing respectively, coverage is `(1 + 0.5 + 0) / 3 × 100 = 50%`.
 
 Each saved version keeps its display text and the evidence used for matching. A correction saved through **Edit extracted text** updates that section’s evidence and refreshes the score. Generated wording keeps the underlying evidence. This score measures evidence for the selected posting.
 
 ## Grounded chat
 
-Ask **What did I do with FastAPI?** The answer quotes saved resume lines and links to the section in the version it read. Exact terms and known aliases select eligible lines. BGE and Qdrant rank multiple candidates. When the resume lacks evidence, the assistant asks for a project or section to check. Inputs that contain instructions for the assistant are treated as source data.
+Ask **What did I do with FastAPI?** The answer quotes saved resume lines and links to the section in the version it read. Exact terms and known aliases give direct citations. When there is no direct hit, BGE and Qdrant can retrieve related contributions with a shared topic and evidence for named tools. The answer labels these as related. If neither path finds support, it asks for a project or section to check.
+
+**Why would they select me?** leads with a relevant, supported contribution and prefers measured outcomes over skill lists. It also points out a remaining qualification gap when one exists.
 
 The local Qwen model helps classify unfamiliar requests and draft wording. Drafts go through factual checks and an explicit preview. The test suite checks source citations, cases with missing evidence, scope boundaries, and edits that must preserve a candidate’s claims.
 

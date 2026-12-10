@@ -18,6 +18,8 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient, models
+from job_requirements import (SKILL_ALIASES, includes, normalized, requirements, skill_evidence,
+                              skill_expression, skill_terms, words)
 from parsing import BULLET
 from resume_structure import section_kind
 
@@ -54,19 +56,6 @@ class Turn:
     section: int | None = None
     needs_intent: bool = False
     evidence: list = field(default_factory=list)
-
-
-def words(text):
-    return re.findall(r"[\w+#.]+", text.casefold().strip())
-
-
-def normalized(text):
-    return " ".join(word.rstrip(".") for word in words(text))
-
-
-def includes(text, phrase):
-    candidate = normalized(phrase)
-    return bool(candidate) and f" {candidate} " in f" {normalized(text)} "
 
 
 def verify_draft(draft, facts):
@@ -278,140 +267,7 @@ def hiring_text(content):
     return " ".join(plain.split())[:650]
 
 
-REQUIRED_HEADINGS = {"required", "requirements", "qualifications", "must have", "basic qualifications",
-                     "required qualifications", "minimum qualifications", "what we are looking for",
-                     "what we're looking for", "what you bring"}
-PREFERRED_HEADINGS = {"preferred", "preferred qualifications", "nice to have", "good to have",
-                      "good to have (not required)", "bonus"}
-REQUIREMENT_PREFIX = re.compile(
-    r"^(?:(?:you\s+)?(?:must (?:have|bring)|(?:will )?need(?: to have)?|should have)\s+|"
-    r"(?:required|must-have|preferred|nice to have)\s*:\s*|"
-    r"(?:we (?:require|expect))\s+)", re.I,
-)
-REQUIREMENT_SUFFIX = re.compile(r"\s+(?:(?:is|are)\s+)?(?:required|preferred|a plus)\.?$", re.I)
-
-
-def explicit_requirement(line):
-    text = BULLET.sub("", line.strip(), count=1)
-    return (REQUIREMENT_PREFIX.match(text) or REQUIREMENT_SUFFIX.search(text)
-            or re.match(r"^\d+\+?\s+years?\s+(?:of\s+)?experience\b", text, re.I))
-
-
-def qualification_heading(line):
-    return " ".join(line.strip().strip("#*: ").casefold().replace("’", "'").split())
-
-
-def has_qualification_heading(text):
-    return any(qualification_heading(line) in REQUIRED_HEADINGS | PREFERRED_HEADINGS for line in text.splitlines())
-
-
-def looks_like_posting(text):
-    return has_qualification_heading(text) or any(explicit_requirement(line) for line in text.splitlines())
-
-
-def qualification_lines(jd):
-    lines = jd.splitlines()
-    start = next((index for index, line in enumerate(lines)
-                  if qualification_heading(line) in REQUIRED_HEADINGS), None)
-    if start is None:
-        clauses = []
-        indent = None
-        for line in lines:
-            width = len(line) - len(line.lstrip())
-            if BULLET.match(line):
-                clauses.append(line.strip())
-                indent = width
-            elif line.strip() and indent is not None and width > indent:
-                clauses[-1] += " " + line.strip()
-            else:
-                indent = None
-                clauses.extend(re.split(r";|(?<=[.!?])\s+(?=[A-Z])", line.strip()))
-        preferred = any(qualification_heading(line) in PREFERRED_HEADINGS for line in clauses)
-        explicit = [line for line in clauses if explicit_requirement(line)]
-        context_lines = [line for line in clauses if re.match(
-            r"^(?:about\b|apply\b|join\b|we\b|you will\b|who we are\b|benefits\b|location\s*:)", line, re.I,
-        )]
-        if preferred or any(BULLET.match(line) for line in clauses) or (explicit and context_lines):
-            optional = False
-            for line in clauses:
-                if not line or qualification_heading(line) in {"how to apply", "benefits", "about us"}:
-                    optional = False
-                    continue
-                if qualification_heading(line) in PREFERRED_HEADINGS:
-                    optional = True
-                    yield line
-                elif explicit_requirement(line) or BULLET.match(line) or optional:
-                    yield line
-            return
-        yield from clauses
-        return
-    # Long postings have introductory and application material outside the qualifications.
-    pending = ""
-    for raw in re.split(r"\n|(?<=\s)(?=[•●▪◦‣]\s)", "\n".join(lines[start:])):
-        line = " ".join(raw.split())
-        if not line:
-            continue
-        heading = qualification_heading(line)
-        if heading in {"tech stack", "how to apply", "benefits", "submission requirements"} or heading.startswith("why "):
-            break
-        if heading in REQUIRED_HEADINGS | PREFERRED_HEADINGS:
-            if pending:
-                yield pending
-                pending = ""
-            yield line
-        elif BULLET.match(line) or line in {"•", "●", "▪", "◦", "‣"}:
-            if pending:
-                yield pending
-            pending = line
-        elif pending:
-            pending += " " + line
-        else:
-            yield line
-    if pending:
-        yield pending
-
-
-SKILL_PREFIX = re.compile(
-    r"^(?:(?:hands-on |practical )?experience (?:with|in|using)|proficien(?:cy|t) in|"
-    r"(?:(?:basic|working|foundational) )?(?:knowledge|understanding) of|"
-    r"(?:basics|fundamentals) of|(?:basic )?familiarity with|familiar with)\s+", re.I,
-)
-
-
-def skill_groups(alternatives):
-    expression = " or ".join(alternatives)
-    groups = re.split(r"\s+and\s+(?![^()]*\))", expression, flags=re.I)
-    return [tuple(filter(None, map(normalized, re.split(r"\s+or\s+", group, flags=re.I)))) for group in groups]
-
-
-def requirements(jd):
-    rows = {}
-    preferred = False
-    for line in qualification_lines(jd):
-        line = BULLET.sub("", line.strip(), count=1)
-        if not line:
-            continue
-        head = qualification_heading(line)
-        if head in REQUIRED_HEADINGS:
-            preferred = False
-            continue
-        if head in PREFERRED_HEADINGS:
-            preferred = True
-            continue
-        if line.endswith(":") or len(line) > 350:
-            continue
-        option = REQUIREMENT_PREFIX.sub("", REQUIREMENT_SUFFIX.sub("", line))
-        option = SKILL_PREFIX.sub("", option)
-        options = re.split(r"\s+or\s+", option.strip(" ."), flags=re.I)
-        optional = preferred or bool(re.search(r"\b(preferred|nice.to.have|optional|a plus)\b", line, re.I))
-        key = tuple(sorted(tuple(sorted(group)) for group in skill_groups(options)))
-        if key not in rows or (rows[key][2] and not optional):
-            rows[key] = (line, options, optional)
-    items = list(rows.values())
-    return sorted(items, key=lambda item: item[2])[:18] if len(items) > 18 else items
-
-
-def semantic_neighbors(rows, evidence, embed):
+def semantic_neighbors(rows, evidence, embed, *, min_score=.55):
     vectors = embed(tuple(evidence))
     queries = embed(tuple(row[0] for row in rows))
     with closing(QdrantClient(":memory:")) as index:
@@ -419,7 +275,7 @@ def semantic_neighbors(rows, evidence, embed):
             size=len(vectors[0]), distance=models.Distance.COSINE))
         index.upsert("resume", [models.PointStruct(id=i, vector=vector) for i, vector in enumerate(vectors)])
         return [tuple(evidence[point.id] for point in index.query_points("resume", query=query, limit=3).points
-                      if point.score > .55) for query in queries]
+                      if point.score > min_score) for query in queries]
 
 
 DENIAL = r"\b(?:no (?:prior )?experience|without (?:prior )?experience|never|haven['’]t|didn['’]t|not (?:used|worked|certified))\b"
@@ -431,15 +287,6 @@ THIRD_PARTY_SUBJECT = re.compile(
     r"chemist|librarian|operator)\s+(?:\w+ed|wrote|ran|built|led|made)\b",
     re.I,
 )
-SKILL_ALIASES = {
-    "deque axe": "axe devtools", "axe devtools": "deque axe",
-    "salesforce crm": "salesforce", "hubspot crm": "hubspot",
-    "microsoft excel": "excel", "ms excel": "excel",
-    "microsoft power bi": "power bi",
-    "google analytics 4": "ga4", "ga4": "google analytics 4",
-}
-
-
 def evidence_clauses(line):
     for clause in re.split(r"(?<=[.!?])\s+(?=[A-Z])|[;\n]", line):
         if THIRD_PARTY_SUBJECT.match(BULLET.sub("", clause).strip()):
@@ -573,6 +420,12 @@ def qualification_evidence(label, lines):
     return "", ""
 
 
+def evidence_strength(line):
+    text = BULLET.sub("", line).strip()
+    action = bool(re.match(r"^(?:(?:i|we) )?(?:[a-z]{3,}ed|built|led|ran|wrote|set up|oversaw)\s+", text, re.I))
+    return action, action and bool(re.search(r"\d", text))
+
+
 def match_jd(jd, baseline, facts, embed):
     rows = requirements(jd)
     if not rows:
@@ -585,6 +438,7 @@ def match_jd(jd, baseline, facts, embed):
         return [], None
     segments = [(line, tuple(evidence_clauses(line))) for line in resume_lines + facts]
     exact_lines = [(line, "\n".join(f" {normalized(clause)} " for clause in clauses)) for line, clauses in segments]
+    exact_lines.sort(key=lambda item: evidence_strength(item[0]), reverse=True)
     action_lines = [(line, claim_terms(clause)) for line, clauses in segments for clause in clauses]
     context = set().union(*(terms for _, terms in action_lines))
     candidate_clauses = dict(segments)
@@ -593,14 +447,10 @@ def match_jd(jd, baseline, facts, embed):
     for (label, alternatives, preferred), nearby in zip(rows, neighbors):
         direct, related = qualification_evidence(label, resume_lines + facts)
         direct = direct or action_evidence(label, action_lines, context)
-        groups = skill_groups(alternatives)
-        terms = [term for group in groups for term in group]
-        hits = [next((line for line, positive in exact_lines
-                      if any(f" {term} " in positive or f" {SKILL_ALIASES.get(term, term)} " in positive
-                             for term in group)), "")
-                for group in groups]
-        supported = all(hits)
-        evidence_text = "\n".join(dict.fromkeys(filter(None, hits)))
+        expression = skill_expression(" or ".join(alternatives))
+        terms = skill_terms(expression)
+        supported, hits = skill_evidence(expression, exact_lines)
+        evidence_text = "\n".join(hits)
         label_words = set(words(label)) - MATCH_FILLER
         wanted_actions = claim_terms(label).intersection(ACTION_TERMS)
         nearest = next((line for line in nearby if any(
@@ -640,15 +490,23 @@ def match_reply(rows, highlight=False, selection=False):
     partial = next((row for row in required if row["status"] == "Partial"), None)
     missing = next((row for row in required if row["status"] == "Evidence missing"), None)
     if selection:
-        related = [row for row in required if row["status"] == "Partial" and row["evidence"]]
-        best = supported or next((row for row in related if not re.search(r"\byears\b", row["requirement"], re.I)), partial)
-        if best and best["evidence"]:
-            evidence = BULLET.sub("", best["evidence"].splitlines()[0], count=1).strip()
+        candidates = [(row, line) for row in required if row["status"] in {"Supported", "Partial"}
+                      for line in row["evidence"].splitlines() if line.strip()]
+        if candidates:
+            def hiring_rank(item):
+                row, line = item
+                action, outcome = evidence_strength(line)
+                return action, row["status"] == "Supported", outcome
+
+            best, line = max(candidates, key=hiring_rank)
+            evidence = BULLET.sub("", line, count=1).strip()
             parts = evidence.split()
             excerpt = " ".join(parts[:22]).rstrip(".") + ("…" if len(parts) > 22 else "")
-            answer = f'Your strongest case is this experience from your resume. “{excerpt}”'
-            if missing:
-                gap = " ".join(missing["requirement"].split()[:12]).rstrip(".")
+            requirement = " ".join(best["requirement"].split()[:12]).rstrip(".")
+            connection = "related to" if best["status"] == "Partial" else "for"
+            answer = f'Your strongest case {connection} “{requirement}” is this line: “{excerpt}”'
+            if gap_row := missing or partial:
+                gap = " ".join(gap_row["requirement"].split()[:12]).rstrip(".")
                 answer += f' Prepare to address “{gap}”.'
             return answer
     if supported:
@@ -728,28 +586,46 @@ DOCUMENT_DIRECTIVE = re.compile(
 )
 
 
+def resume_question_topic(message):
+    match = RESUME_QUESTION.fullmatch(message)
+    if match and not re.fullmatch(r"(?:(?:my|the|this) )?(?:(?:job|jd) )?match", normalized(match[1])):
+        return match[1].strip()
+    return ""
+
+
 def resume_evidence(sections, topic, embed):
-    candidates = {}
+    direct, related = {}, {}
     term = normalized(topic)
     alias = SKILL_ALIASES.get(term, term)
+    anchors = claim_terms(topic)
+    generic = {"administration", "dashboard", "engineering", "project", "report", "system", "tool", "work"}
+    names = {name for name in set(SKILL_ALIASES) | set(SKILL_ALIASES.values()) if includes(topic, name)}
+    if not topic.isupper():
+        names.update(word.casefold() for word in topic.split() if sum(char.isupper() for char in word) > 1)
     for index, section in enumerate(sections):
         for line in section["text"].splitlines():
             text = BULLET.sub("", line).strip()
             if not text or DOCUMENT_DIRECTIVE.search(text):
                 continue
             clauses = tuple(evidence_clauses(text))
+            item = {"section": index, "title": section["title"], "text": text[:700]}
             if any(includes(clause, term) or includes(clause, alias) for clause in clauses):
-                candidates.setdefault(text, {"section": index, "title": section["title"], "text": text[:700]})
-    if not candidates:
-        return []
-    # Order direct evidence by relevance when embeddings are available.
-    ordered = []
-    if len(candidates) > 1 and embed is not None:
+                direct.setdefault(text, item)
+            elif not direct and len(anchors) > 1:
+                for clause in clauses:
+                    if (evidence_strength(clause)[0] and (anchors - generic) & claim_terms(clause)
+                            and all(includes(clause, name) or includes(clause, SKILL_ALIASES.get(name, name))
+                                    for name in names)):
+                        related.setdefault(clause, {**item, "related": True})
+    if direct:
+        return sorted(direct.values(), key=lambda item: evidence_strength(item["text"]), reverse=True)[:3]
+    if related and embed is not None:
         try:
-            (ordered,) = semantic_neighbors([(topic, [], False)], list(candidates)[:120], embed)
+            (ordered,) = semantic_neighbors([(topic, [], False)], list(related)[:120], embed, min_score=.70)
+            return [related[clause] for clause in ordered]
         except (httpx.HTTPError, OSError, ValueError, RuntimeError):
             pass
-    return [candidates[text] for text in dict.fromkeys([*ordered, *candidates])][:3]
+    return []
 
 
 def choose_section(message, sections):
@@ -1063,7 +939,7 @@ class ResumeCoach:
     @staticmethod
     def route(state):
         message, company = state["message"], state["company"]
-        if DOCUMENT_DIRECTIVE.search(message) or RESUME_QUESTION.fullmatch(message):
+        if DOCUMENT_DIRECTIVE.search(message) or resume_question_topic(message):
             return False, False, False
         selection = bool(SELECTION_QUESTION.search(message))
         wants_match = selection or bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
@@ -1176,10 +1052,11 @@ class ResumeCoach:
         elif previous and re.fullmatch(r"why(?: (?:this|that)(?: change| edit| wording)?)?", follow_up):
             result.review = True
             result.answer = previous["reason"]
-        elif question := RESUME_QUESTION.fullmatch(message):
-            topic = question[1].strip()
+        elif topic := resume_question_topic(message):
             result.evidence = resume_evidence(current, topic, self.embed)
-            if result.evidence:
+            if result.evidence and result.evidence[0].get("related"):
+                result.answer = f"These saved resume lines may be related to “{topic}”."
+            elif result.evidence:
                 result.answer = f"These saved resume lines mention “{topic}”."
             else:
                 result.answer = f"I don’t see evidence for “{topic}” in the saved resume. Name a project or section to check."

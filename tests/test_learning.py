@@ -130,7 +130,7 @@ def test_older_saved_corrections_remain_match_evidence(sample):
     resume = db.collection("resumes").document(path.rsplit("/", 1)[1])
     assert "67%</strong> JD evidence coverage" in check_match(client, path)
     old_match = resume.get().to_dict()["job_match"]
-    old_match.pop("evidence_current", None)
+    old_match.pop("rubric", None)
     preview = client.post(path + "/preview", data={"base": 1, "section": 2,
                                                   "text": "Python\nFastAPI\nKubernetes"})
     assert client.post(preview.headers["location"] + "/apply").status_code == 303
@@ -153,6 +153,33 @@ def test_headings_optional_and_required_lines_can_mix(posting):
     assert rows[-1]["preferred"]
 
 
+@pytest.mark.parametrize("title", ["Support Engineer", "Customer Success Manager"])
+def test_title_above_explicit_requirements_is_not_scored(title):
+    jd = f"{title}\nPython is required.\nKubernetes is required."
+    rows, score = match_jd(jd, [{"text": "Python"}], [], None)
+    assert score == 50
+    assert [row["status"] for row in rows] == ["Supported", "Evidence missing"]
+    assert [row["requirement"] for row in rows] == ["Python is required.", "Kubernetes is required."]
+
+
+def test_role_title_above_a_plain_skill_list_is_not_scored():
+    rows, score = match_jd("Associate Support Engineer\nPython\nKubernetes", [{"text": "Python"}], [], None)
+    assert score == 50
+    assert [row["requirement"] for row in rows] == ["Python", "Kubernetes"]
+
+
+def test_reload_refreshes_a_match_from_the_old_rubric(sample):
+    client, path = sample
+    jd = "Support Engineer\nPython is required.\nKubernetes is required."
+    assert "50%</strong> JD evidence coverage" in check_match(client, path, jd)
+    resume = Client(project="demo-careerflow-test").collection("resumes").document(path.rsplit("/", 1)[1])
+    old_match = resume.get().to_dict()["job_match"]
+    old_match.pop("rubric")
+    resume.update({"job_match": {**old_match, "score": 33}})
+    assert "50%</strong> JD evidence coverage" in client.get(path).text
+    assert resume.get().to_dict()["job_match"]["score"] == 50
+
+
 @pytest.mark.parametrize(("skills", "coverage"), [
     ("Python", 50),
     ("HubSpot", 50),
@@ -164,6 +191,26 @@ def test_score_requires_each_part_of_a_mixed_requirement(skills, coverage):
     rows, score = match_jd("Required Qualifications\n- Python and (Salesforce or HubSpot)",
                            [{"text": skills}], [], None)
     assert len(rows) == 1 and score == coverage
+
+
+@pytest.mark.parametrize(("skills", "coverage", "proof"), [
+    ("Python\nSQL", 100, "Python\nSQL"),
+    ("Java\nGo", 100, "Java\nGo"),
+    ("Python\nGo", 50, "Python"),
+    ("Ruby", 0, ""),
+])
+def test_grouped_alternatives_keep_evidence_in_one_branch(skills, coverage, proof):
+    jd = "(Python and SQL) or (Java and Go)"
+    rows, score = match_jd(jd, [{"text": skills}], [], None)
+    assert score == coverage and rows[0]["evidence"] == proof
+    assert not suggest_courses(rows)
+
+
+def test_nested_group_preserves_skill_prefixes_and_uses_the_complete_branch():
+    jd = "FastAPI and ((experience with Python and SQL) or (experience with Java and Go))"
+    rows, score = match_jd(jd, [{"text": "FastAPI\nPython\nJava\nGo"}], [], None)
+    assert score == 100
+    assert rows[0]["evidence"] == "FastAPI\nJava\nGo"
 
 
 def test_new_confirmation_hides_old_suggestions_until_match_is_refreshed(sample):

@@ -16,7 +16,8 @@ from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agents import (CLEAR_TARGET, LEAD_REQUEST, ResumeCoach, choose_section, company_reply, evidence_coverage, generate,
-                     looks_like_posting, requested_bullet, target_company)
+                    requested_bullet, target_company)
+from job_requirements import looks_like_posting
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume, run_pdf_job
 from resume_export import resume_docx, resume_pdf
@@ -29,6 +30,7 @@ templates.env.filters["resume_bullet"] = lambda line: BULLET.sub("", line, count
 SESSION_COOKIE = "careerflow_session"
 SESSION_TOKEN = re.compile(r"[\w-]{43}", re.ASCII)
 MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
+MATCH_RUBRIC = 2
 SAMPLE_RESUME = [
     {"title": "Summary", "text": "Avery Brooks\nBackend engineer with experience building and supporting Python APIs."},
     {"title": "Experience", "text": "Birch Systems | Backend Engineer\n- Supported a FastAPI rollout by reviewing logs.\n"
@@ -64,7 +66,7 @@ def recent_turns(resume, count=18):
 
 
 def match_snapshot(revision, company, matches, score):
-    return {"job_revision": revision, "company": company, "score": score, "evidence_current": True,
+    return {"job_revision": revision, "company": company, "score": score, "rubric": MATCH_RUBRIC,
             "matches": [{**row, "evidence": row["evidence"][:1000]} for row in matches]}
 
 
@@ -199,7 +201,7 @@ def create_app(db=None, coach=None):
         if not state.get("jd") or (job_match and job_match.get("job_revision", 0) != state.get("job_revision", 0)):
             job_match = None
         if selected == current and job_match and (job_match.get("evidence_stale")
-                                                  or (current > 1 and not job_match.get("evidence_current"))):
+                                                  or job_match.get("rubric") != MATCH_RUBRIC):
             evidence = version_evidence(resume, current, saved)
             facts = [turn["confirmed"] for turn in turns if turn.get("confirmed")][:12]
             rows, score, note = coach.score(state["jd"], evidence, facts)
@@ -207,6 +209,8 @@ def create_app(db=None, coach=None):
             if note:
                 job_match["note"] = note.strip()
             refresh_match(db.transaction(), resume, state, job_match)
+        if job_match and job_match.get("score") is None:
+            job_match = None
         courses, projected_score, remaining = [], None, 0
         needs_refresh = bool(job_match and (job_match.get("needs_refresh") or (
             "job_match" not in state and latest_match.get("confirmed") and latest_match.get("score") is None

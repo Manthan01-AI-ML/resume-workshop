@@ -20,6 +20,9 @@ Run `python -m pytest -q` with the Firestore emulator. The submission bundle inc
 | Candidate corrects an extracted skill and clicks Apply | The saved correction refreshes coverage and any recommendations. Removing the skill restores the gap. |
 | Candidate applies a wording-only suggestion | The display text changes. The original evidence still drives the match. |
 | A posting has a title and company intro, followed by “Must have experience with FastAPI” | The match uses the requirement. Preferred items are shown separately and excluded from the score. |
+| A short posting names a role, then gives Python and Kubernetes as requirements | The denominator is two. A Python-only resume scores 50%. Reload recalculates cached matches made under the old rubric. |
+| The JD asks for `(Python and SQL) or (Java and Go)` | One complete branch is enough. Evidence split across two incomplete branches earns partial credit. |
+| The candidate asks about customer support or why they would be selected | Chat can cite a relevant Zendesk ticket bullet as related evidence. The selection answer prioritizes a real role-relevant accomplishment and identifies a remaining gap. |
 | Candidate says “Can you bring the log-review contribution to the forefront?” | Review shows the existing contribution up front. If the target is unclear, the next reply can identify the section and bullet. |
 | Candidate asks where a skill appears | Chat quotes a saved line and links to its section and version. A missing skill prompts a clarification. Instructions embedded in the document supply no evidence. |
 | The candidate previews an edit, then the resume or the target JD changes | Apply asks for a fresh preview. Retrying an applied proposal keeps the existing save. |
