@@ -38,11 +38,13 @@ Open [the local workshop](http://127.0.0.1:8794/). The first JD match may downlo
 
 Use **New resume** to test PDF or DOCX upload separately.
 
+Try a scanned PDF to see the import receipt. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and adds readable text from scanned areas. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
+
 Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 
 ## Follow one edit through the code
 
-1. `parsing.py` imports the resume into sections. It detects simple two-column layouts and runs local OCR only on image-heavy pages with little readable text.
+1. `parsing.py` imports the resume into sections. It detects simple two-column layouts and uses local OCR for scanned pages, significant image regions and sparse pages with outlined text. The receipt reports where OCR contributed text.
 2. `agents.py` runs a LangChain workflow. The router sets intent flags. The workflow fans out to Company Research and JD Matching, then passes their results to Section Enhancement. Each specialist checks whether the current turn needs it. JD Matching uses BGE embeddings, Qdrant and an explicit coverage rubric. Section Enhancement proposes one targeted edit, using a deterministic template where applicable or a structured model call for wording. The LangChain callback test verifies that the named specialist stages run and that enhancement receives the upstream evidence.
 3. `app.py` gives the edit step the current draft, original evidence and explicit candidate confirmations. It stores turns and proposals in Firestore. A pending clarification stores the original request and the input it needs. A short answer can resume that request after reload. An unrelated turn clears the implicit reference to a previous draft.
 4. `storage.py` saves a chat turn, its job context and its proposal together after checking the starting version. Apply writes the new version, the active version and the saved proposal in one Firestore batch guarded by the resume's update time. Repeating Apply on the same proposal reuses the original save.

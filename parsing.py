@@ -27,15 +27,18 @@ class ResumeImportError(ValueError):
     pass
 
 
+class ScanUnavailable(ResumeImportError):
+    pass
+
+
 @lru_cache(maxsize=1)
 def ocr_model():
     from rapidocr_onnxruntime import RapidOCR
     return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
 
 
-def readable_page(page):
-    blocks = [block for block in page.get_text("blocks", sort=True) if block[6] == 0 and block[4].strip()]
-    midpoint = page.rect.width / 2
+def column_order(blocks, width):
+    midpoint = width / 2
     left = [block for block in blocks if block[2] <= midpoint + 8]
     right = [block for block in blocks if block[0] >= midpoint - 8 and block not in left]
     if left and right:
@@ -50,22 +53,85 @@ def readable_page(page):
                 ordered.extend(block for block in pending if block[1] < span[1])
                 pending = [block for block in pending if block[1] >= span[1]]
                 ordered.append(span)
-            return "\n".join(block[4].strip() for block in ordered + pending)
-    return page.get_text(sort=True).strip()
+            return ordered + pending
+    return blocks
 
 
-def scanned_text(page):
-    images = page.get_image_info()
-    if not any(abs(pymupdf.Rect(image["bbox"])) >= abs(page.rect) * .4 for image in images):
-        return ""
+def scanned_rows(page):
+    try:
+        from cv2 import error as ImageReadError
+        from onnxruntime.capi.onnxruntime_pybind11_state import Fail, InvalidArgument, RuntimeException
+    except (ImportError, OSError) as error:
+        raise ScanUnavailable("The scan reader is unavailable. Retry or upload a text-based PDF or DOCX.") from error
+
     scale = min(2.0, 1650 / max(page.rect.width, page.rect.height))
-    image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).tobytes("png")
-    with ocr_lock:
-        lines, _ = ocr_model()(image)
-    return "\n".join(text for _, text, confidence in (lines or []) if confidence >= .65).strip()
+    if not ocr_lock.acquire(timeout=8):
+        raise ScanUnavailable("The scan reader is busy. Wait a moment and try again.")
+    try:
+        model = ocr_model()
+        best = []
+        best_score = (0, 0.0)
+        angles = dict.fromkeys((0, (-page.rotation) % 360, 90, 270, 180))
+        for angle in angles:
+            matrix = pymupdf.Matrix(scale, scale).prerotate(angle)
+            pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            lines, _ = model(pixmap.tobytes("png"), use_cls=False)
+            rows = []
+            visible_text = 0.0
+            for points, text, confidence in lines or []:
+                if confidence < .65 or not any(char.isalnum() for char in text):
+                    continue
+                xs, ys = zip(*points)
+                rows.append((min(xs), min(ys), max(xs), max(ys), text.strip()))
+                if max(xs) - min(xs) >= max(ys) - min(ys):
+                    visible_text += len(text) * confidence
+            headings = sum(row[4].casefold().rstrip(":") in HEADINGS for row in rows)
+            score = headings, visible_text
+            if rows and (not best or score > best_score):
+                best_score = score
+                offset = (pixmap.x, pixmap.y, pixmap.x, pixmap.y)
+                best = [(*((pymupdf.Rect(row[:4]) + offset) * ~matrix), row[4])
+                        for row in column_order(rows, pixmap.width)]
+            if headings and visible_text >= 24:
+                break
+        return best
+    except (RuntimeError, OSError, ImportError, ValueError, ImageReadError, Fail, InvalidArgument, RuntimeException) as error:
+        raise ScanUnavailable("The scan reader could not finish. Retry or upload a text-based PDF or DOCX.") from error
+    finally:
+        ocr_lock.release()
 
 
-def pdf_text(data):
+def extract_page(page):
+    blocks = [block for block in page.get_text("blocks", sort=True) if block[6] == 0 and block[4].strip()]
+    native = column_order(blocks, page.rect.width)
+    text = (page.get_text(sort=True).strip() if native is blocks else
+            "\n".join(block[4].strip() for block in native))
+    images = {image["bbox"] for image in page.get_image_info()}
+    image_area = sum((pymupdf.Rect(box) * page.rotation_matrix & page.rect).get_area() for box in images)
+    sparse = sum(char.isalnum() for char in text) < 60
+    outlined = sparse and any(kind in {"fill-path", "stroke-path"} for kind, *_ in page.get_bboxlog())
+    if image_area < page.rect.get_area() * .10 and not outlined and not (sparse and images):
+        return text, None
+
+    scanned = scanned_rows(page)
+    if not text:
+        return "\n".join(row[4] for row in scanned), "ocr_pages" if scanned else None
+
+    # Keep selectable text where the PDF already supplies it.
+    digital = [(*(pymupdf.Rect(block[:4]) * page.rotation_matrix), block[4]) for block in native]
+    additions = []
+    for row in scanned:
+        box = pymupdf.Rect(row[:4])
+        if not any((box & pymupdf.Rect(block[:4])).get_area() > box.get_area() * .4 for block in digital):
+            additions.append(row)
+    if not additions:
+        review_images = image_area >= page.rect.get_area() * .35 and len(text.split()) < 60
+        return text, "image_review_pages" if review_images else None
+    merged = sorted(digital + additions, key=lambda block: (round(block[1] / 8), block[0]))
+    return "\n".join(block[4].strip() for block in column_order(merged, page.rect.width)), "ocr_pages"
+
+
+def pdf_text(data, details):
     try:
         with pymupdf.open(stream=data, filetype="pdf") as document:
             if not document.is_pdf:
@@ -75,15 +141,23 @@ def pdf_text(data):
             if not 1 <= len(document) <= 20:
                 raise ResumeImportError("Upload a PDF with 1 to 20 pages.")
             pages = []
+            length = 0
             for number, page in enumerate(document, start=1):
-                text = readable_page(page)
-                if len(text.splitlines()) <= 3 or sum(char.isalnum() for char in text) < 60:
-                    scanned = scanned_text(page)
-                    if len(scanned.split()) > len(text.split()):
-                        text = scanned
+                text, notice = extract_page(page)
                 if not text:
+                    if not page.get_bboxlog():
+                        details["unreadable_pages"].append(number)
+                        continue
                     raise ResumeImportError(f"No readable text on page {number}. Upload a text-based PDF or a DOCX.")
+                if notice:
+                    details[notice].append(number)
+                length += len(text) + bool(pages)
+                if length > MAX_TEXT:
+                    raise ResumeImportError("The document must contain readable text under 30,000 characters.")
                 pages.append(text)
+            if not pages:
+                where = "page 1" if len(document) == 1 else f"any of the {len(document)} pages"
+                raise ResumeImportError(f"No readable text on {where}. Upload a PDF or DOCX with resume content.")
             return "\n".join(pages)
     except (RuntimeError, pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
         raise ResumeImportError("This PDF could not be read. Try exporting a fresh copy.") from error
@@ -125,17 +199,22 @@ def docx_text(data):
         raise ResumeImportError("This DOCX could not be read. Try exporting a fresh copy.") from error
 
 
-def parse_resume(filename, data):
+def parse_resume(filename, data, *, details=None):
     if not data or len(data) > MAX_UPLOAD:
         raise ResumeImportError("Upload a non-empty file no larger than 4 MB.")
     extension = Path(filename).suffix.lower()
     if extension == ".pdf":
-        text = pdf_text(data)
+        if details is None:
+            details = {}
+        details.update(ocr_pages=[], unreadable_pages=[], image_review_pages=[])
+        text = pdf_text(data, details)
     elif extension == ".docx":
         text = docx_text(data)
     else:
         raise ResumeImportError("Choose a PDF or DOCX file.")
-    if not text.strip() or len(text) > MAX_TEXT:
+    if not text.strip():
+        raise ResumeImportError("No readable text found. If this is a scan, export it as a PDF and upload it again.")
+    if len(text) > MAX_TEXT:
         raise ResumeImportError("The document must contain readable text under 30,000 characters.")
 
     sections = []

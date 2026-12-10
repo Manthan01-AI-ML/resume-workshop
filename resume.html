@@ -101,12 +101,30 @@
       min-height: 9.5rem; padding: 1rem; border: 1px dashed var(--accent); border-radius: .65rem;
       background: var(--soft); cursor: pointer;
     }
-    .file-picker:hover { background: var(--soft-hover); }
+    .file-picker:hover, .file-picker.is-dragging { background: var(--soft-hover); border-style: solid; }
     .file-picker:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
     .file-picker strong { font-size: .98rem; overflow-wrap: anywhere; }
-    .file-picker input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    [data-upload-enhanced] .file-picker input {
+      position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+    }
     .file-picker .meta { font-weight: 400; margin-top: .3rem; }
-    .upload button { width: 100%; margin-top: 1rem; }
+    .file-picker [data-file-selected] { max-width: 100%; margin: .55rem 0 0; padding-top: .55rem; border-top: 1px solid #aac7ec; }
+    [data-upload-pending] .file-picker { cursor: wait; background: var(--canvas); border-color: var(--control); }
+    [data-upload-pending] #file-note { display: none; }
+    .upload button { width: 100%; margin-top: .75rem; }
+    .upload-message { margin: .6rem 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+    .upload-message:empty { margin: 0; }
+    .upload-message[role="alert"]:not(:empty) { padding: .55rem .7rem; border-radius: .45rem; }
+    .import-receipt {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+      gap: .65rem 1rem; margin-bottom: 1rem; padding: 1rem 1.25rem;
+      background: var(--soft); border: 1px solid #aac7ec; border-radius: .85rem;
+    }
+    .import-receipt h2 { margin-bottom: .35rem; }
+    .import-receipt p { margin: 0; overflow-wrap: anywhere; }
+    .import-receipt .button-link { grid-area: 1 / 2; background: var(--paper); }
+    .import-receipt .button-link:hover { background: var(--soft-hover); }
+    .import-notes { grid-column: 1 / -1; padding-top: .65rem; border-top: 1px solid #aac7ec; }
     .sample-option { border-top: 1px solid var(--control); margin-top: 1.25rem; padding-top: .9rem; }
     .sample-option p { margin: .5rem 0 0; }
     .workspace {
@@ -195,7 +213,10 @@
       .jump { display: flex; gap: 1.25rem; margin-block: .5rem .75rem; }
       .jump a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     }
-    @media (max-width: 520px) { .comparison { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 520px) {
+      .comparison, .import-receipt { grid-template-columns: minmax(0, 1fr); }
+      .import-receipt .button-link { grid-area: auto; justify-self: start; }
+    }
   </style>
 </head>
 <body>
@@ -283,10 +304,11 @@
       {% endfor %}
     </section>
   {% elif sections %}
+    {% set just_imported = import_notice is defined and import_notice is not none and version == current %}
     <div class="page-heading">
       <div>
         <h1>{% if version == current %}Tailor your resume{% else %}Saved resume{% endif %}</h1>
-        <p class="meta">{{ filename }} · Version {{ version }}{% if version == current %} · Current{% endif %}</p>
+        <p class="meta">{% if not just_imported %}{{ filename }} · {% endif %}Version {{ version }}{% if version == current %} · Current{% endif %}</p>
       </div>
       {% if current > 1 %}
         <div class="heading-actions">
@@ -304,7 +326,31 @@
         </div>
       {% endif %}
     </div>
-    {% if version == current %}<div class="jump"><a href="#message">Write a message</a><a href="#document">Resume sections</a></div>{% endif %}
+    {% if just_imported %}
+      {% set section_titles = sections | selectattr('text') | map(attribute='title') | list %}
+      <section class="import-receipt" aria-labelledby="import-heading">
+        <div>
+          <h2 id="import-heading">Resume imported</h2>
+          <p class="meta">{{ filename }}</p>
+          <p><strong>{{ section_titles | length }} section{% if section_titles | length != 1 %}s{% endif %} extracted.</strong> {{ section_titles | join(', ') }}</p>
+        </div>
+        {% if import_notice.ocr_pages or import_notice.unreadable_pages or import_notice.image_review_pages %}
+          <div class="import-notes">
+            {% if import_notice.ocr_pages %}
+              <p>Check the text read with OCR on {% if import_notice.ocr_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.ocr_pages | join(', ') }}.</p>
+            {% endif %}
+            {% if import_notice.unreadable_pages %}
+              <p>Skipped blank {% if import_notice.unreadable_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.unreadable_pages | join(', ') }}.</p>
+            {% endif %}
+            {% if import_notice.image_review_pages %}
+              <p>Review the images on {% if import_notice.image_review_pages | length == 1 %}page{% else %}pages{% endif %} {{ import_notice.image_review_pages | join(', ') }}. No additional text was read from them.</p>
+            {% endif %}
+          </div>
+        {% endif %}
+        <a class="button-link subtle" href="#document">Review extracted sections</a>
+      </section>
+    {% endif %}
+    {% if version == current %}<div class="jump"><a href="#message">Write a message</a>{% if not just_imported %}<a href="#document">Resume sections</a>{% endif %}</div>{% endif %}
     <div class="workspace{% if version != current %} history-view{% endif %}">
     {% if version == current %}
       <section class="card chat-workspace" id="conversation" aria-labelledby="chat-heading">
@@ -387,7 +433,7 @@
         </form>
       </section>
     {% endif %}
-    <section id="document" class="document" aria-labelledby="document-heading">
+    <section id="document" class="document" aria-labelledby="document-heading" tabindex="-1">
     <header class="panel-heading">
       <h2 id="document-heading">Resume sections</h2>
       <p class="meta">{% if version == current %}Expand a section to edit it manually.{% else %}Read-only view of version {{ version }}.{% endif %}</p>
@@ -418,14 +464,17 @@
         <p>Upload your resume, add a target role, and review each suggested edit before saving.</p>
       </div>
       <div class="upload">
-        <form method="post" action="/resumes" enctype="multipart/form-data">
+        <form method="post" action="/resumes" enctype="multipart/form-data" data-upload>
           <h2>Import a resume</h2>
           <label class="file-picker" for="resume-file">
-            <input id="resume-file" name="file" type="file" accept=".pdf,.docx" aria-label="Resume file" aria-describedby="file-note" required>
-            <strong id="file-name">Choose a file</strong>
-            <span class="meta" id="file-note">PDF or DOCX · Up to 4 MB</span>
+            <input id="resume-file" name="file" type="file" accept=".pdf,.docx" aria-label="Resume file" aria-describedby="file-note upload-error" required>
+            <strong data-file-action hidden>Choose a file</strong>
+            <span class="meta" id="file-note"><span data-drop-hint hidden>or drop it here<br></span>One PDF or DOCX · Up to 4 MB</span>
+            <span class="meta" data-file-selected hidden></span>
           </label>
-          <button data-pending="Importing resume…">Upload resume</button>
+          <p id="upload-error" class="upload-message" role="alert"></p>
+          <button data-pending="Reading resume…">Upload resume</button>
+          <p class="upload-message meta" role="status" data-upload-status></p>
         </form>
         <form class="sample-option" method="post" action="/resumes/sample">
           <button class="subtle" data-pending="Opening sample…">Try sample resume</button>
@@ -436,10 +485,90 @@
   {% endif %}
 </main>
 <script>
-  const file = document.querySelector('#resume-file');
-  if (file) {
-    file.addEventListener('change', () => {
-      document.querySelector('#file-name').textContent = file.files[0]?.name ?? 'Choose a file';
+  const uploadForm = document.querySelector('[data-upload]');
+  if (uploadForm) {
+    const file = document.querySelector('#resume-file');
+    const picker = file.closest('.file-picker');
+    const fileAction = picker.querySelector('[data-file-action]');
+    const selectedName = picker.querySelector('[data-file-selected]');
+    const uploadError = document.querySelector('#upload-error');
+    const uploadStatus = uploadForm.querySelector('[data-upload-status]');
+    const uploadButton = uploadForm.querySelector('button');
+    const sampleButton = document.querySelector('.sample-option button');
+    const maximumSize = 4 * 1024 * 1024;
+    uploadForm.setAttribute('data-upload-enhanced', '');
+    fileAction.hidden = false;
+
+    function showSelection(files) {
+      const selected = files[0];
+      let error = '';
+      if (files.length > 1) error = 'Choose one PDF or DOCX at a time.';
+      else if (selected && !/\.(pdf|docx)$/i.test(selected.name)) error = 'Choose a PDF or DOCX file.';
+      else if (selected?.size === 0) error = 'This file is empty. Choose another resume.';
+      else if (selected?.size > maximumSize) error = 'Choose a file that is 4 MB or smaller.';
+      if (error) file.value = '';
+
+      const name = error ? '' : selected?.name ?? '';
+      fileAction.textContent = name ? 'Choose another file' : 'Choose a file';
+      selectedName.textContent = name;
+      selectedName.hidden = !name;
+      uploadError.textContent = error;
+      if (error) file.setAttribute('aria-invalid', 'true');
+      else file.removeAttribute('aria-invalid');
+      return !error;
+    }
+
+    file.addEventListener('change', () => showSelection(file.files));
+    file.addEventListener('click', (event) => {
+      if (uploadForm.hasAttribute('data-upload-pending')) event.preventDefault();
+    });
+    if ('DataTransfer' in window && matchMedia('(pointer: fine)').matches) {
+      picker.querySelector('[data-drop-hint]').hidden = false;
+    }
+    picker.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      const pending = uploadForm.hasAttribute('data-upload-pending');
+      event.dataTransfer.dropEffect = pending ? 'none' : 'copy';
+      picker.classList.toggle('is-dragging', !pending);
+    });
+    picker.addEventListener('dragleave', (event) => {
+      if (!picker.contains(event.relatedTarget)) picker.classList.remove('is-dragging');
+    });
+    picker.addEventListener('drop', (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      picker.classList.remove('is-dragging');
+      if (uploadForm.hasAttribute('data-upload-pending')) return;
+      const files = event.dataTransfer.files;
+      if (showSelection(files)) file.files = files;
+    });
+
+    uploadForm.addEventListener('submit', (event) => {
+      if (uploadForm.hasAttribute('data-upload-pending')) {
+        event.preventDefault();
+        return;
+      }
+      if (!showSelection(file.files)) {
+        event.preventDefault();
+        file.focus();
+        return;
+      }
+      uploadForm.setAttribute('data-upload-pending', '');
+      file.setAttribute('aria-disabled', 'true');
+      fileAction.textContent = 'Selected file';
+      sampleButton.disabled = true;
+      uploadStatus.textContent = `Uploading and reading ${file.files[0].name}. This may take a moment.`;
+      uploadButton.dataset.original = uploadButton.textContent;
+      uploadButton.textContent = uploadButton.dataset.pending;
+      uploadButton.disabled = true;
+    });
+    window.addEventListener('pageshow', () => {
+      uploadForm.removeAttribute('data-upload-pending');
+      file.removeAttribute('aria-disabled');
+      uploadStatus.textContent = '';
+      sampleButton.disabled = false;
+      showSelection(file.files);
     });
   }
   const chatLog = document.querySelector('[data-chat-log]');
@@ -461,7 +590,7 @@
 
   document.addEventListener('submit', (event) => {
     const button = event.submitter;
-    if (!button?.dataset.pending) return;
+    if (event.defaultPrevented || event.target === uploadForm || !button?.dataset.pending) return;
     button.dataset.original = button.textContent;
     button.textContent = button.dataset.pending;
     button.disabled = true;

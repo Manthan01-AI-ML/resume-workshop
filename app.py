@@ -15,7 +15,7 @@ from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agents import ResumeCoach, choose_section, company_reply, target_company
-from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, parse_resume
+from parsing import MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
 from storage import apply_proposal, create_resume, job_changes, read, resume_version, save_turn
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
@@ -117,11 +117,11 @@ def create_app(db=None, coach=None):
     def home(request: Request):
         return render(request)
 
-    def open_workspace(request, filename, sections, jd=""):
+    def open_workspace(request, filename, sections, jd="", import_details=None):
         token = request.cookies.get(SESSION_COOKIE, "")
         if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
             token = token_urlsafe(32)
-        resume_id = create_resume(db, filename, sections, session_digest(token), jd)
+        resume_id = create_resume(db, filename, sections, session_digest(token), jd, import_details)
         response = RedirectResponse(f"/resumes/{resume_id}", status_code=303)
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
                             secure=request.url.scheme == "https")
@@ -133,13 +133,16 @@ def create_app(db=None, coach=None):
 
     @app.post("/resumes")
     def upload(request: Request, file: UploadFile):
+        details = {}
         try:
             data = file.file.read(MAX_UPLOAD + 1)
-            sections = parse_resume(file.filename or "", data)
+            sections = parse_resume(file.filename or "", data, details=details)
+        except ScanUnavailable as error:
+            raise HTTPException(503, str(error)) from error
         except ResumeImportError as error:
             raise HTTPException(422, str(error)) from error
         filename = Path(file.filename.replace("\\", "/")).name[:160]
-        return open_workspace(request, filename, sections)
+        return open_workspace(request, filename, sections, import_details=details)
 
     @app.get("/resumes/{resume_id}")
     def view_resume(request: Request, access=Depends(workspace), version: int | None = None, compare: int | None = None):
@@ -156,9 +159,11 @@ def create_app(db=None, coach=None):
             older = read(resume_version(resume, compare))["sections"]
             changes = [(item["title"], previous["text"], item["text"], section_diff(previous["text"], item["text"]))
                        for previous, item in zip(older, sections) if previous["text"] != item["text"]]
-        return render(request, resume_id=resume.id, filename=state["filename"],
+        turns = recent_turns(resume)
+        import_notice = state.get("import_details") if selected == current == 1 and compare is None and not turns else None
+        return render(request, resume_id=resume.id, filename=state["filename"], import_notice=import_notice,
                       current=current, version=selected, sections=sections, changes=changes, compare=compare,
-                      job=state, turns=reversed(recent_turns(resume)))
+                      job=state, turns=reversed(turns))
 
     @app.post("/resumes/{resume_id}/preview")
     def preview(access=Depends(workspace), base: int = Form(), section: int = Form(), text: str = Form()):

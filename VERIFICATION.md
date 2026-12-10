@@ -4,6 +4,12 @@ Verified on localhost using Firestore Emulator, Qdrant local mode, BGE small emb
 
 The Chrome matrix runs 63 browser scenarios. Tests with exact output assertions inject controlled specialist responses. GitHub Actions publishes the automated test results for each commit.
 
+## PDF import hardening
+
+- An independent 18-case browser matrix went from 12 passing cases to 18. It included selectable PDFs, clean and low-quality scans, mixed text and images on the same page, tiled images, sideways scans, outlined text, mixed pages and DOCX. On the mixed fixtures the original selectable email and portfolio text remained verbatim and appeared once.
+- The upload page shows the selected filename and an accessible pending status. Its receipt reports the extracted section names, which pages contributed OCR text, and any blank pages or large images that merit review. Blank separator pages are skipped when the rest of the file is readable. A nonblank unreadable page stops the import with its page number.
+- OCR can misread similar characters or join words. The output remains editable. The size and page limits still apply, and when the local scan reader is busy the upload returns a retryable error.
+
 ## Reviewer workflow and evidence accuracy
 
 - The first-run sample opens a private workspace with a fictional resume and a preloaded job description. It uses the same match and edit paths as an imported resume.
@@ -65,7 +71,7 @@ Full-sentence coverage remains a conservative heuristic. Run the evidence rows a
 | Case | Expected and observed behavior |
 |---|---|
 | Two-column source | Synthetic test kept the Experience bullet under its employer and Python/Firestore under Skills. Arbitrary layouts remain reviewable in the editor. |
-| Image-only and missing text | OCR recovered an editable Experience section from a scanned fixture. The test allows OCR character misreads and checks the recovered structure. A blank second page produced a page-specific error. Invalid DOCX and blank edits were rejected. |
+| Image-only and missing text | OCR recovered an editable Experience section from a scanned fixture. The test allows OCR character misreads and checks the recovered structure. A nonblank unreadable second page produced a page-specific error. Invalid DOCX and blank edits were rejected. |
 | Untrusted content and out-of-scope output | The model receives delimited source data and has no tools or save permissions. A controlled multiline model output that attempted to introduce another section produced no proposal and left the active version unchanged. Broad prompt-injection resistance was not benchmarked. |
 | Missing JD or bullet | A JD match request without the JD and an out-of-range bullet reference each returned a specific clarification with no proposal. |
 | Unsupported claims | Automated checks rejected invented metrics and broader ownership. The live clarification inserted only the candidate-confirmed ownership statement. These checks cover common patterns and cannot verify every semantic claim. |

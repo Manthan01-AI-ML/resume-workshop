@@ -71,12 +71,13 @@ def test_apply_retry_returns_the_same_saved_version(browser):
     assert browser.get(f"{path}?version=3").status_code == 404
 
 
-def test_unreadable_pdf_page_is_identified(browser):
+def test_blank_pdf_page_is_reported_in_the_import_receipt(browser):
     with pymupdf.open(stream=resume_file("pdf"), filetype="pdf") as document:
         document.new_page()
         response = browser.post("/resumes", files={"file": ("mixed.pdf", document.tobytes())})
-    assert response.status_code == 422
-    assert re.search(r"page 2", response.text, re.I)
+    assert response.status_code == 303
+    page = browser.get(response.headers["location"]).text
+    assert "Resume imported" in page and re.search(r"page 2", page, re.I)
 
 
 def test_bad_upload_and_empty_edit_are_rejected(browser):
@@ -258,6 +259,7 @@ def test_image_only_page_uses_ocr(browser):
     page = browser.get(reply.headers["location"]).text
     assert 'aria-label="Experience text"' in page
     assert re.search(r"Built a FastAP\w service", page, re.I), page
+    assert "Check the text read with OCR on page 1." in page
 
 
 def test_clarification_then_follow_up_carries_the_confirmed_fact():
@@ -746,20 +748,6 @@ def test_nested_word_table_keeps_its_contents_in_reading_order():
     payload = BytesIO()
     document.save(payload)
     assert parse_resume("nested.docx", payload.getvalue()) == [{"title": "Skills", "text": "Python\nFirestore"}]
-
-
-def test_text_letterhead_does_not_hide_a_scanned_resume(monkeypatch):
-    import parsing
-
-    extracted = ("Experience\nMaintained a FastAPI service for reporting and delivered a new validation pipeline."
-                 "\nSkills\nPython and Firestore")
-    monkeypatch.setattr(parsing, "scanned_text", lambda page: extracted)
-    with pymupdf.open() as document:
-        page = document.new_page()
-        page.insert_text((45, 85), "Avery Example | Backend Engineer\nPortfolio and contact details available upon request.")
-        sections = parsing.parse_resume("scan.pdf", document.tobytes())
-    assert sections == [{"title": "Experience", "text": "Maintained a FastAPI service for reporting and delivered a new validation pipeline."},
-                        {"title": "Skills", "text": "Python and Firestore"}]
 
 
 def test_repeated_and_numbered_jd_items_are_counted_once():
