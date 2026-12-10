@@ -1044,7 +1044,8 @@ def test_invalid_explicit_bullet_does_not_edit_the_first_bullet(message):
     assert result.draft is None and metrics["model_calls"] == 0
 
 
-def test_exact_google_request_gets_official_guidance_and_a_preview(monkeypatch):
+@pytest.mark.parametrize("saved_jd", [False, True])
+def test_exact_google_request_gets_official_guidance_and_a_preview(monkeypatch, saved_jd):
     import httpx
     from agents import ResumeCoach, search_company
 
@@ -1056,18 +1057,29 @@ def test_exact_google_request_gets_official_guidance_and_a_preview(monkeypatch):
         ))
 
     def model(schema, task, **data):
+        if saved_jd:
+            pytest.fail("An existing FastAPI contribution can be surfaced without a rewrite model.")
         assert data["company"][0]["title"] == "Google Careers: How we hire"
         return schema(after="Helped roll out FastAPI.", reason="Makes the contribution more specific.")
 
     monkeypatch.setattr(httpx, "get", public_page)
     search_company.cache_clear()
     try:
-        app = create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model))
+        app = create_app(Client(project="demo-careerflow-test"), coach=ResumeCoach(model=model, embed=None))
         client = TestClient(app, follow_redirects=False)
-        path = upload(client)
+        if saved_jd:
+            path = client.post("/resumes/sample").headers["location"]
+            response = client.post(f"{path}/chat", data={"message": "Check job match", "job_setup": "true",
+                                                         "company": "Google", "jd": "FastAPI\nPython\nKubernetes"})
+            assert response.status_code == 303
+        else:
+            path = upload(client)
         assert client.post(f"{path}/chat", data={"message": "Optimize my resume for Google"}).status_code == 303
         page = client.get(path).text
         assert "Google Careers: How we hire" in page and "Review proposal" in page
+        if saved_jd:
+            proposal = re.search(r'href="([^"]+/proposals/[^"]+)"', page).group(1)
+            assert "Reviewed logs to support a FastAPI rollout." in client.get(proposal).text
     finally:
         search_company.cache_clear()
 

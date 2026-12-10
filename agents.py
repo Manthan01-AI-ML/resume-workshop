@@ -1053,7 +1053,7 @@ class ResumeCoach:
                         focus = next((i for i in targets if lines[i] in matching_lines), focus)
                     evidence_edit = None
                     if not using_preview and not new_fact and number is None:
-                        if lines[focus] in matching_lines and re.search(r"\b(?:match|align|tailor)\b", message, re.I):
+                        if lines[focus] in matching_lines and re.search(r"\b(?:match|align|tailor|optimi[sz]e)\b", message, re.I):
                             evidence_edit = action_first(lines[focus])
                             if evidence_edit:
                                 evidence_edit.reason = "Leads with the contribution that supports the job requirement."
