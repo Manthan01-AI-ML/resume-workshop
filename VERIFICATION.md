@@ -21,6 +21,7 @@ Run `python -m pytest -q` with the Firestore emulator. The submission bundle inc
 | Candidate applies a wording-only suggestion | The display text changes. The original evidence still drives the match. |
 | A posting has a title and company intro, followed by “Must have experience with FastAPI” | The match uses the requirement. Preferred items are shown separately and excluded from the score. |
 | Candidate says “Can you bring the log-review contribution to the forefront?” | Review shows the existing contribution up front. If the target is unclear, the next reply can identify the section and bullet. |
+| Candidate asks where a skill appears | Chat quotes a saved line and links to its section and version. A missing skill prompts a clarification. Instructions embedded in the document supply no evidence. |
 | The candidate previews an edit, then the resume or the target JD changes | Apply asks for a fresh preview. Retrying an applied proposal keeps the existing save. |
 | A recommendation covers a skill but the job also requires a specific certification | The projection still shows the missing certification. A gap without a related course stays visible under Requirement evidence. |
 | A resume uses columns, a scanned page, or an unfamiliar layout | Check the structured fields against the upload. OCR can misread characters and some layouts need a manual correction. |

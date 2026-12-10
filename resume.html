@@ -475,7 +475,12 @@
           <button data-pending="Comparing resume…">Compare resume</button>
         </form>
         {% if not job_match and not chat_ready %}<p class="meta"><a href="?chat=1#conversation">Open resume chat without a job description</a></p>{% endif %}
-        {% if job_match %}</details>{% endif %}
+        {% if job_match %}
+          <form method="post" action="/resumes/{{ resume_id }}/chat">
+            <p class="actions"><button class="subtle" name="message" value="Clear the target job">Clear target job</button></p>
+          </form>
+          </details>
+        {% endif %}
       </section>
       {% if chat_ready %}
       <section class="card chat-workspace" id="conversation" aria-labelledby="chat-heading" tabindex="-1">
@@ -501,6 +506,14 @@
               <p class="actions"><a class="button-link{% if not is_current %} subtle{% endif %}" href="/resumes/{{ resume_id }}/proposals/{{ turn.proposal }}">Review {% if not is_current %}previous {% endif %}proposal</a></p>
             {% endif %}
             {% if turn.matches %}{{ requirement_evidence(turn.matches) }}{% endif %}
+            {% if turn.evidence %}
+              <details open><summary>Resume evidence</summary><ul class="evidence-list">
+                {% for item in turn.evidence %}
+                  <li><a href="/resumes/{{ resume_id }}?version={{ turn.base }}#resume-section-{{ item.section }}">{{ item.title }} · Version {{ turn.base }}</a>
+                    <small>{{ item.text }}</small></li>
+                {% endfor %}
+              </ul></details>
+            {% endif %}
             {% if turn.sources %}
               <details{% if not turn.proposal %} open{% endif %}><summary>Company sources</summary><ul class="evidence-list">
                 {% for item in turn.sources %}
@@ -616,7 +629,7 @@
       {% endif %}
       {% for section in sections %}
         {% set view = section_views[loop.index0] %}
-        <details class="resume-section" data-section-kind="{{ view.kind }}"{% if sections|length == 1 or view.kind != 'text' %} open{% endif %}>
+        <details class="resume-section" id="resume-section-{{ loop.index0 }}" data-section-kind="{{ view.kind }}"{% if sections|length == 1 or view.kind != 'text' %} open{% endif %}>
           <summary>{{ 'Contact details' if view.kind == 'contact' else section.title }}</summary>
           <div class="section-content">
             {% if view.kind == 'contact' %}

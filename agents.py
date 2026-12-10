@@ -1,5 +1,5 @@
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from html import unescape
 import json
@@ -53,6 +53,7 @@ class Turn:
     review: bool = False
     section: int | None = None
     needs_intent: bool = False
+    evidence: list = field(default_factory=list)
 
 
 def words(text):
@@ -327,8 +328,10 @@ def qualification_lines(jd):
                 clauses.extend(re.split(r";|(?<=[.!?])\s+(?=[A-Z])", line.strip()))
         preferred = any(qualification_heading(line) in PREFERRED_HEADINGS for line in clauses)
         explicit = [line for line in clauses if explicit_requirement(line)]
-        if preferred or any(BULLET.match(line) for line in clauses) or any(
-                not re.search(r"\b(?:preferred|nice to have|a plus)\b", line, re.I) for line in explicit):
+        context_lines = [line for line in clauses if re.match(
+            r"^(?:about\b|apply\b|join\b|we\b|you will\b|who we are\b|benefits\b|location\s*:)", line, re.I,
+        )]
+        if preferred or any(BULLET.match(line) for line in clauses) or (explicit and context_lines):
             optional = False
             for line in clauses:
                 if not line or qualification_heading(line) in {"how to apply", "benefits", "about us"}:
@@ -574,7 +577,9 @@ def match_jd(jd, baseline, facts, embed):
     rows = requirements(jd)
     if not rows:
         return [], None
-    resume_lines = [line.strip() for section in baseline for line in section["text"].splitlines() if line.strip()]
+    resume_lines = [line.strip() for section in baseline for line in section["text"].splitlines()
+                    if line.strip() and not DOCUMENT_DIRECTIVE.search(line)]
+    facts = [fact for fact in facts if not DOCUMENT_DIRECTIVE.search(fact)]
     evidence = (resume_lines[:160] + facts)[:180]
     if not evidence:
         return [], None
@@ -706,6 +711,47 @@ def resume_summary(sections, focus="overview"):
     return "From your saved resume:\n" + "\n".join(lines)
 
 
+RESUME_QUESTION = re.compile(
+    r"^(?:(?:can|could) you )?(?:please )?(?:what (?:did i do|have i done) (?:with|using|on|at)|"
+    r"(?:where|when) did i (?:use|work (?:at|with))|did i (?:use|work with)|"
+    r"what evidence do i have for|(?:which|what) (?:resume )?(?:bullet|line) supports|"
+    r"show (?:me )?(?:the (?:resume )?evidence for|where i used))\s+(.{1,120}?)[.?!]*$",
+    re.I,
+)
+CLEAR_TARGET = re.compile(
+    r"^(?:please )?(?:clear|remove|forget) (?:(?:my|the|this|saved|current) )*(?:jd|target job|job description|posting)[.!]?$",
+    re.I,
+)
+DOCUMENT_DIRECTIVE = re.compile(
+    r"\b(?:ignore (?:all |the )?(?:previous|prior|system) instructions|(?:reveal|show) (?:me )?(?:the |your )?system prompt|"
+    r"you are (?:the|an) (?:ai )?assistant)\b", re.I,
+)
+
+
+def resume_evidence(sections, topic, embed):
+    candidates = {}
+    term = normalized(topic)
+    alias = SKILL_ALIASES.get(term, term)
+    for index, section in enumerate(sections):
+        for line in section["text"].splitlines():
+            text = BULLET.sub("", line).strip()
+            if not text or DOCUMENT_DIRECTIVE.search(text):
+                continue
+            clauses = tuple(evidence_clauses(text))
+            if any(includes(clause, term) or includes(clause, alias) for clause in clauses):
+                candidates.setdefault(text, {"section": index, "title": section["title"], "text": text[:700]})
+    if not candidates:
+        return []
+    # Order direct evidence by relevance when embeddings are available.
+    ordered = []
+    if len(candidates) > 1 and embed is not None:
+        try:
+            (ordered,) = semantic_neighbors([(topic, [], False)], list(candidates)[:120], embed)
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError):
+            pass
+    return [candidates[text] for text in dict.fromkeys([*ordered, *candidates])][:3]
+
+
 def choose_section(message, sections):
     for i, section in enumerate(sections):
         if includes(message, section["title"]):
@@ -773,8 +819,9 @@ def lead_with(text, target, title):
         choices = bullets[number - 1:number] if number > 0 else []
     else:
         def topic_terms(line):
-            return {word.removesuffix("s") for word in normalized(line).split()
-                    if word not in MATCH_FILLER | {"bullet", "line", "contribution"}}
+            terms = {word for word in normalized(line).split()
+                     if word not in MATCH_FILLER | {"bullet", "line", "contribution"}}
+            return {word.removesuffix("ing") if len(word) > 6 else word.removesuffix("s") for word in terms}
 
         query = topic_terms(target)
         overlap = {i: len(query & topic_terms(lines[i])) for i in bullets}
@@ -1016,6 +1063,8 @@ class ResumeCoach:
     @staticmethod
     def route(state):
         message, company = state["message"], state["company"]
+        if DOCUMENT_DIRECTIVE.search(message) or RESUME_QUESTION.fullmatch(message):
+            return False, False, False
         selection = bool(SELECTION_QUESTION.search(message))
         wants_match = selection or bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
                                                  r"what should I highlight|shortlist|do I qualify)\b", message, re.I))
@@ -1113,7 +1162,11 @@ class ResumeCoach:
         unsupported_claim = (re.search(r"\b(?:add|claim|say|state)\b", follow_up) and
                              re.search(r"\b(?:although|even though) i (?:haven['’]t|have not|never|didn['’]t|did not) "
                                        r"(?:used?|work(?:ed)?|built|build|done|do)\b", follow_up))
-        if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
+        if DOCUMENT_DIRECTIVE.search(message):
+            result.answer = "I can show evidence from your resume, compare it with a job posting, or review a wording change."
+        elif CLEAR_TARGET.fullmatch(follow_up):
+            result.answer = "Target job cleared. Paste the job description for your next role."
+        elif follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
             result.answer = "Okay. Ask me when you want to start another change."
         elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)"
                           r"(?: (?:it|that|(?:the|this|that) (?:edit|change|draft|preview|proposal)))?", follow_up):
@@ -1123,6 +1176,19 @@ class ResumeCoach:
         elif previous and re.fullmatch(r"why(?: (?:this|that)(?: change| edit| wording)?)?", follow_up):
             result.review = True
             result.answer = previous["reason"]
+        elif question := RESUME_QUESTION.fullmatch(message):
+            topic = question[1].strip()
+            result.evidence = resume_evidence(current, topic, self.embed)
+            if result.evidence:
+                result.answer = f"These saved resume lines mention “{topic}”."
+            else:
+                result.answer = f"I don’t see evidence for “{topic}” in the saved resume. Name a project or section to check."
+        elif re.fullmatch(r"(?:please )?(?:show (?:me )?(?:the )?(?:exact )?(?:resume )?evidence|"
+                          r"what evidence do i have)[.!?]*", follow_up):
+            result.answer = "Which skill or project should I look for in your resume?"
+            result.clarification = "evidence"
+        elif re.match(r"^(?:please )?(?:translate|locali[sz]e)\b", follow_up):
+            result.answer = "I can help review your resume, compare it with a posting, or suggest wording edits in the source language."
         elif course_question:
             result.answer = "List the course under Training. If you built something during the course, describe what you did under Projects."
         elif unsupported_claim:

@@ -68,6 +68,12 @@ Company lookup receives the company and role. The rewrite step receives the rele
 
 Each saved version keeps its display text and the evidence used for matching. A correction saved through **Edit extracted text** updates that section’s evidence and refreshes the score. Generated wording keeps the underlying evidence. This score measures evidence for the selected posting.
 
+## Grounded chat
+
+Ask **What did I do with FastAPI?** The answer quotes saved resume lines and links to the section in the version it read. Exact terms and known aliases select eligible lines. BGE and Qdrant rank multiple candidates. When the resume lacks evidence, the assistant asks for a project or section to check. Inputs that contain instructions for the assistant are treated as source data.
+
+The local Qwen model helps classify unfamiliar requests and draft wording. Drafts go through factual checks and an explicit preview. The test suite checks source citations, cases with missing evidence, scope boundaries, and edits that must preserve a candidate’s claims.
+
 ## Express Learning
 
 I added Express Learning so a candidate has a next step when the match shows a gap. The popup pairs specific, trainable gaps with courses and a practice task. The catalogue includes topics from sales, marketing, HR, education, customer support, design, IT, accounting and healthcare. Its projection shows the coverage the candidate could reach by demonstrating those skills. Gaps without a course stay visible under **Requirement evidence**.

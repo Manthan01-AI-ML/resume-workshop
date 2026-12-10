@@ -15,7 +15,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import (LEAD_REQUEST, ResumeCoach, choose_section, company_reply, evidence_coverage, generate,
+from agents import (CLEAR_TARGET, LEAD_REQUEST, ResumeCoach, choose_section, company_reply, evidence_coverage, generate,
                      looks_like_posting, requested_bullet, target_company)
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume, run_pdf_job
@@ -319,6 +319,9 @@ def create_app(db=None, coach=None):
         # FastAPI treats an empty optional form value as None. An omitted key keeps its saved value.
         company = inferred_company or reply_company or ((company or "").strip() if "company" in target_fields else None)
         jd = jd.strip() if jd is not None else "" if "jd" in target_fields else None
+        if CLEAR_TARGET.fullmatch(message):
+            company, jd = "", ""
+            request_text = message
         last_company = initial.get("company", "")
         if (company and last_company and company.casefold() != last_company.casefold()
                 and not (job_setup or pasted_jd) and jd in {None, initial.get("jd", "")}):
@@ -338,6 +341,8 @@ def create_app(db=None, coach=None):
             if candidate["base"] == base and "applied" not in candidate:
                 previous = candidate
         selected = int(section) if section else choose_section(request_text, sections)
+        if same_context and pending == "evidence" and company_reply(message) and len(message.split()) <= 4:
+            request_text = f"What evidence do I have for {message.rstrip('.!?')}"
         if same_context and pending == "section":
             label = re.split(r"[,.;!?]", message.casefold(), maxsplit=1)[0].strip()
             label = label.removeprefix("the ").removesuffix(" please").removesuffix(" section")
@@ -391,6 +396,8 @@ def create_app(db=None, coach=None):
             "needs_fact": result.needs_fact,
             "created": firestore.SERVER_TIMESTAMP,
         }
+        if result.evidence:
+            data["evidence"] = result.evidence
         if job_setup:
             data["job_setup"] = True
         if result.score is not None:
