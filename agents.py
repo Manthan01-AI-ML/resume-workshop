@@ -1221,7 +1221,8 @@ class ResumeCoach:
                 elif topic_terms:
                     named_targets = [i for i in targets if topic_terms <= bullet_topic_terms(lines[i])]
                     if len(named_targets) != 1:
-                        result.answer += "Which bullet should I edit? Give me its number and the change you want."
+                        result.answer += "Which bullet should I edit? Reply with its number."
+                        result.clarification = "bullet"
                         return result, metrics
                     focus = named_targets[0]
                 explicit_target = number is not None or bool(topic_terms)

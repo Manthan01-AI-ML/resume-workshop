@@ -354,6 +354,12 @@ def create_app(db=None, coach=None):
             elif named_section is not None or (section and message.casefold().rstrip(".!") in {"this one", "this section", "yes"}):
                 selected = named_section if named_section is not None else selected
                 request_text = pending_request
+        if same_context and pending == "bullet":
+            choice = re.fullmatch(r"(?:(?:[\w -]{1,50}),\s*)?(?:(?:bullet|line)\s*#?\s*)?"
+                                  r"(\d{1,5})(?:[.!]|[.,]\s+(.+))?", message, re.I)
+            if choice:
+                selected = last.get("section") if selected is None else selected
+                request_text = f"Edit bullet {choice[1]}. {choice[2] or pending_request}"
         if selected is None and re.search(r"\b(tailor|optimi[sz]e)\b", request_text, re.I):
             selected = choose_section("experience", sections)
         reply_to_question = bool(same_context and last.get("needs_fact"))

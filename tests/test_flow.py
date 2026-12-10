@@ -134,6 +134,22 @@ def test_short_bullet_reply_resolves_a_lead_with_clarification(browser):
     assert "Review proposal" in browser.get(path).text
 
 
+@pytest.mark.parametrize("reply", ["2", "Experience, bullet 2. Start with Reviewed."])
+def test_named_bullet_clarification_keeps_the_requested_edit(browser, reply):
+    path = browser.post("/resumes/sample").headers["location"]
+    text = "- Supported an API rollout by reviewing invoices.\n- Supported a FastAPI rollout by reviewing logs."
+    draft = preview(browser, path, text)
+    assert browser.post(f"{draft}/apply").status_code == 303
+    assert browser.post(f"{path}/chat", data={"message": "Check job match", "jd": "FastAPI"}).status_code == 303
+    browser.post(f"{path}/chat", data={"message": "Edit the rollout bullet in Experience. Start with Reviewed."})
+    assert "Which bullet should I edit?" in browser.get(path).text
+    assert browser.post(f"{path}/chat", data={"message": reply}).status_code == 303
+    page = browser.get(path).text
+    proposal = re.search(r'href="([^"]+/proposals/[^"]+)">Review proposal', page)
+    assert proposal
+    assert "Reviewed logs to support a FastAPI rollout." in browser.get(proposal[1]).text
+
+
 def test_question_about_leading_with_a_bullet_does_not_propose_an_edit(browser):
     path = browser.post("/resumes/sample").headers["location"]
     browser.post(f"{path}/chat", data={"message": "Why should I move my log review to the front?"})
