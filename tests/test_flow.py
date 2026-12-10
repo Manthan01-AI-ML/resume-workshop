@@ -781,6 +781,69 @@ def test_concise_experience_button_can_safely_preview_multiple_bullets():
     assert metrics["model_calls"] == 0
 
 
+@pytest.mark.parametrize(("message", "intent", "section", "expected"), [
+    ("Am I in the running?", "match", "overview", "Your resume shows evidence for “FastAPI”."),
+    ("Out of all of this, what should go first?", "highlight", "overview", "Lead with this line from your resume."),
+    ("My academic background?", "resume", "education", "Education: BSc in Computing."),
+    ("How do they hire people over there?", "research", "overview", "Which company should I research?"),
+    ("I'm unsure about this", "clarify", "overview", "want to check your match or work on one section?"),
+])
+def test_off_script_message_uses_a_bounded_intent_fallback(message, intent, section, expected):
+    from agents import ResumeCoach
+
+    def route(schema, task, **data):
+        assert data == {"message": message, "has_jd": True, "has_preview": False}
+        return schema(intent=intent, section=section)
+
+    def no_rewrite(*args, **kwargs):
+        pytest.fail("A question should not generate a resume edit.")
+
+    sections = [{"title": "Experience", "text": "Supported a FastAPI rollout."},
+                {"title": "Skills", "text": "Python, FastAPI"}, {"title": "Education", "text": "BSc in Computing."}]
+    result, metrics = ResumeCoach(model=no_rewrite, embed=None, intent_model=route).respond(
+        message, "", "FastAPI\nKubernetes", None, sections, sections, {}, None, [],
+    )
+    assert expected in result.answer
+    assert not result.draft and metrics["model_calls"] == 1
+
+
+def test_clear_chat_and_router_failure_still_return_useful_replies():
+    from agents import ResumeCoach
+
+    calls = []
+
+    def offline(*args, **kwargs):
+        calls.append(kwargs["message"])
+        raise ValueError("Invalid classifier response")
+
+    sections = [{"title": "Experience", "text": "Supported a FastAPI rollout."}]
+    coach = ResumeCoach(embed=None, intent_model=offline)
+    direct, metrics = coach.respond("Check job match", "", "FastAPI", None, sections, sections, {}, None, [])
+    assert direct.score == 100 and metrics["model_calls"] == 0
+    unclear, metrics = coach.respond("Kya kar sakte hain?", "", "", None, sections, sections, {}, None, [])
+    assert "What would you like to work on first?" in unclear.answer
+    assert calls == ["Kya kar sakte hain?"] and metrics["model_calls"] == 1
+
+
+@pytest.mark.parametrize(("message", "intent"), [
+    ("Would they shortlist someone like me?", "edit"),
+    ("What is the weather tomorrow?", "research"),
+])
+def test_inferred_intent_cannot_start_an_unrequested_rewrite_or_lookup(message, intent):
+    from agents import ResumeCoach
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A question should not trigger a rewrite or an unrelated lookup.")
+
+    coach = ResumeCoach(model=unexpected, search=unexpected, embed=None,
+                        intent_model=lambda schema, *_args, **_data: schema(intent=intent))
+    sections = [{"title": "Experience", "text": "Supported a FastAPI rollout."}]
+    result, _ = coach.respond(message, "Example", "FastAPI", None, sections, sections, {}, None, [])
+    assert result.answer and not result.draft and not result.sources
+    if "shortlist" in message:
+        assert result.score == 100
+
+
 def test_word_native_bullets_do_not_turn_the_employer_into_a_bullet():
     from agents import ResumeCoach
 

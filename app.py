@@ -14,7 +14,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from agents import (ResumeCoach, choose_section, company_reply, evidence_coverage, has_qualification_heading,
+from agents import (ResumeCoach, choose_section, company_reply, evidence_coverage, generate, has_qualification_heading,
                     target_company)
 from learning import suggest_courses
 from parsing import BULLET, MAX_TEXT, MAX_UPLOAD, ResumeImportError, ScanUnavailable, parse_resume
@@ -82,7 +82,7 @@ def create_app(db=None, coach=None):
             raise RuntimeError("Set FIRESTORE_EMULATOR_HOST for local use or GOOGLE_CLOUD_PROJECT for Cloud Firestore.")
         db = firestore.Client(project=project or "demo-careerflow")
     if coach is None:
-        coach = ResumeCoach()
+        coach = ResumeCoach(intent_model=generate)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, max_body_size=MAX_REQUEST_BODY)
 
     def workspace(request: Request, resume_id: UUID):

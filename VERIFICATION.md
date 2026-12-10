@@ -4,7 +4,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 
 | Check | Result |
 | --- | --- |
-| Automated tests | 262 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
+| Automated tests | 270 tests passed locally with the Firestore emulator. [GitHub CI history](https://github.com/Manthan01-AI-ML/resume-workshop/actions/workflows/ci.yml) |
 | Resume extraction | 347 Chrome checks passed across 12 labeled PDF and DOCX uploads and the manual edit flow. Fixtures included two-column, mixed, scanned, and rotated PDFs. |
 | Import recovery | 18 of 18 browser cases passed, including locked, blank, corrupt, and oversized files. |
 | Real resume | Desktop and mobile showed three jobs, two qualifications, five skill groups, and three projects in the correct sections. |
@@ -19,6 +19,7 @@ Verified locally with FastAPI, the Firestore emulator, LangChain, Qdrant, and a 
 | “Open AI” after “Which company?” lost the research intent. | Save the pending question and use the next short reply as the company. |
 | A pasted posting with “What We Are Looking For” triggered a rewrite. | Use the same required and preferred headings for chat routing and scoring. Show a supported or related requirement and a gap in the chat reply. |
 | “Make my Experience bullets more concise” could end in a model rejection. | Preview known wording changes together while keeping the facts, metrics, and order of the original bullets. |
+| Unfamiliar questions could land on the generic help message or be mistaken for an edit. | Route clear phrases directly. For unfamiliar wording, classify into a supported action or clarify. An inferred edit asks a question. Chrome passed 12 turns with the local model, including English and Hinglish phrasing and an explicit Apply. |
 | A rewrite could claim a teammate's work or introduce an unsupported metric. | Check who did the work and preserve the source qualifiers. Ask for confirmation when a missing fact matters. |
 | A preview can become stale when the resume or JD changes. | Check the active resume version and job revision before Apply. Retrying the same proposal returns the existing save. |
 

@@ -16,6 +16,6 @@ I made the project decisions and reviewed the results. I used an AI coding assis
 
 ## AI in the app
 
-LangChain coordinates the three workflows. Matching uses local embeddings and an evidence rubric. The rewrite model proposes wording, and the app checks it against the source before showing a preview. The user controls what gets saved.
+LangChain coordinates the three workflows. Matching uses local embeddings and an evidence rubric. Python rules handle clear requests. For unfamiliar short messages, the configured model can select a read-only intent or ask for clarification. That classification receives the message and two context flags, while the app uses the saved resume to answer. For clear edit requests, the model can propose wording and the app checks it against the source before showing a preview. The user controls what gets saved.
 
 The assignment requires full chat and prompt traces when AI generates code. The trace export documents its coverage and redactions. Include the trace through the final changes with the submission.

@@ -6,6 +6,7 @@ import json
 import os
 import re
 from time import monotonic
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -24,6 +25,11 @@ from resume_structure import section_kind
 class Rewrite(BaseModel):
     after: str = Field(max_length=440)
     reason: str = Field(max_length=220)
+
+
+class ChatIntent(BaseModel):
+    intent: Literal["match", "highlight", "resume", "research", "edit", "clarify"]
+    section: Literal["overview", "summary", "experience", "skills", "projects", "education"] = "overview"
 
 
 @dataclass
@@ -46,6 +52,7 @@ class Turn:
     clarification: str = ""
     review: bool = False
     section: int | None = None
+    needs_intent: bool = False
 
 
 def words(text):
@@ -616,9 +623,11 @@ def company_reply(message):
     return ""
 
 
-def resume_summary(sections):
-    indices = dict.fromkeys(choose_section(label, sections) for label in
-                            ("summary", "experience", "skills", "projects", "education"))
+def resume_summary(sections, focus="overview"):
+    labels = ("summary", "experience", "skills", "projects", "education") if focus == "overview" else (focus,)
+    indices = dict.fromkeys(choose_section(label, sections) for label in labels)
+    if focus != "overview" and None in indices:
+        return f"I couldn’t find a {focus} section to read. Check the extracted sections or ask about another section."
     chosen = [sections[index] for index in indices if index is not None][:4] or sections[:2]
     lines = []
     for section in chosen:
@@ -755,11 +764,20 @@ def shorten_bullets(text):
     return None
 
 
+def chat_help(jd, previous):
+    if previous:
+        return "There’s a draft ready. Would you like to review it or change the wording?"
+    if jd:
+        return "I have the job description loaded. Do you want to check your match or work on one section?"
+    return "What would you like to work on first? Ask about your resume, paste a job posting, or name a section to improve."
+
+
 class ResumeCoach:
-    def __init__(self, model=generate, embed=embed_texts, search=search_company):
+    def __init__(self, model=generate, embed=embed_texts, search=search_company, *, intent_model=None):
         self.model = model
         self.embed = embed
         self.search = search
+        self.intent_model = intent_model
         self.workflow = (
             RunnablePassthrough.assign(route=RunnableLambda(self.route, name="conversation_router"))
             | RunnablePassthrough.assign(
@@ -772,18 +790,54 @@ class ResumeCoach:
     def respond(self, message, company, jd, section, current, original, section_facts, previous, match_facts,
                 new_fact="", *, config=None):
         started = monotonic()
-        result, metrics = self.workflow.invoke(dict(
+        state = dict(
             message=message, company=company, jd=jd, section=section, current=current, original=original,
             section_facts=section_facts, previous=previous, match_facts=match_facts, new_fact=new_fact,
-        ), config=config)
+        )
+        result, metrics = self.workflow.invoke(state, config=config)
+        if result.needs_intent and self.intent_model is not None:
+            result, metrics = self.resolve_intent(state, result, metrics, config)
         metrics["elapsed_ms"] = round((monotonic() - started) * 1000)
+        return result, metrics
+
+    def resolve_intent(self, state, default, metrics, config):
+        metrics["model_calls"] += 1
+        try:
+            choice = self.intent_model(
+                ChatIntent, "Classify the candidate's latest message for a resume assistant. "
+                "Match is assessing fit for a job. Highlight is asking what evidence to lead with for a job. "
+                "Resume requests information from a saved section. Research asks about an employer or hiring. "
+                "Edit is an explicit request to change resume wording. Use clarify for greetings, ambiguity, "
+                "general career questions, unrelated input, and instructions about the assistant itself. "
+                "Job fit is a question, not an edit. Choose a section only if the request identifies it.",
+                message=state["message"], has_jd=bool(state["jd"]), has_preview=state["previous"] is not None,
+            )
+        except (OpenAIError, OutputParserException, ValueError, httpx.HTTPError):
+            return default, metrics
+        choice, usage = choice if isinstance(choice, tuple) else (choice, {})
+        metrics.update(usage)
+        if choice.intent == "resume":
+            default.answer = resume_summary(state["current"], choice.section)
+            return default, metrics
+        if choice.intent == "edit":
+            default.answer = "Which section or bullet would you like me to change, and what do you want to improve?"
+            return default, metrics
+        if choice.intent == "research" and not re.search(r"\b(?:hire|hiring|employer|company|interviews?)\b", state["message"], re.I):
+            return default, metrics
+        prompt = {"match": "Check job match", "highlight": "What should I highlight?",
+                  "research": "Do company research"}.get(choice.intent)
+        if not prompt:
+            return default, metrics
+        result, later = self.workflow.invoke({**state, "message": prompt}, config=config)
+        for name, value in later.items():
+            metrics[name] = metrics.get(name, 0) + value
         return result, metrics
 
     @staticmethod
     def route(state):
         message, company = state["message"], state["company"]
-        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:'s| is) missing|"
-                                     r"what should I highlight)\b", message, re.I))
+        wants_match = bool(re.search(r"\b(jd|job description|match|tailor|align|fit|gaps|what(?:['’]s| is) missing|"
+                                     r"what should I highlight|shortlist|do I qualify)\b", message, re.I))
         asks_research = bool(re.search(r"\b(research|company)\b", message, re.I))
         company_edit = bool(re.search(r"\b(?:optimi[sz]e|tailor|adapt|customi[sz]e|improve|rewrite)\b", message, re.I))
         named_company = bool(target_company(message))
@@ -826,7 +880,8 @@ class ResumeCoach:
             agents.append("Job Description Matching")
         result = Turn(error, agents, sources, matches, score)
         follow_up = message.casefold().rstrip(".!?").strip()
-        refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier)(?:,? please)?", follow_up))
+        refine_draft = bool(re.fullmatch(r"(?:shorter|more concise|clearer|punchier|(?:can you )?trim (?:it|this)(?: down)?|"
+                                       r"(?:yeh?|isko|ise)(?: thoda)? (?:chhota|short) (?:kar do|karo))(?:,? please)?", follow_up))
         concise_experience = re.fullmatch(r"(?:please )?(?:make (?:my |the )?experience bullets (?:more concise|shorter)|"
                                          r"(?:shorten|condense) (?:my |the )?experience bullets)", follow_up)
         wants_edit = bool(new_fact or refine_draft or re.search(
@@ -837,6 +892,8 @@ class ResumeCoach:
             wants_edit = False
         summary = bool(re.search(r"\b(?:tell me about (?:myself|my resume)|summari[sz]e (?:my|this|the) resume|"
                                  r"what does my resume say(?: about me)?)\b", message, re.I))
+        skill_question = (re.match(r"(?:what|which) (?:tools|technologies|languages|skills)\b", follow_up)
+                          and re.search(r"\b(?:have i|do i have|did i use|my resume)\b", follow_up))
         if follow_up in {"cancel", "never mind", "nevermind", "discard that"}:
             result.answer = "Okay. Ask me when you want to start another change."
         elif re.fullmatch(r"(?:(?:yes|ok|okay)[, ]+)?(?:apply|save|review|show)(?: (?:it|that|the (?:edit|change|draft|preview)))?", follow_up):
@@ -859,14 +916,20 @@ class ResumeCoach:
             result.answer += match_reply(matches, highlight=follow_up == "what should i highlight")
         elif not wants_edit:
             if not result.answer:
-                if summary:
-                    result.answer = resume_summary(current)
+                if summary or skill_question:
+                    result.answer = resume_summary(current, "skills" if skill_question else "overview")
                 elif sources:
                     result.answer = f"Here is the hiring information I found for {company}."
                 elif wants_match:
                     result.answer = "I couldn’t identify requirements to compare. Paste the qualifications from the posting."
+                elif "\n" in message or len(message) > 500:
+                    result.answer = "Is that a job description? Start it with JD: or paste it under Job details, then tell me what to check."
                 else:
-                    result.answer = "Ask for a resume summary, job match, company research, or a specific resume edit."
+                    result.answer = chat_help(jd, previous)
+                    result.needs_intent = bool(re.search(r"\w", follow_up)) and not re.fullmatch(
+                        r"(?:hi|hello|hey)(?: there)?|namaste|thanks|thank you|ok(?:ay)?|yes|no|hmm|haan|"
+                        r"(?:kuch bhi )?samajh nahi aaya|i(?: am|'m) confused", follow_up,
+                    )
         elif (concise_experience and not new_fact and (experience := choose_section("experience", current)) is not None
               and section in (None, experience) and (shortened := shorten_bullets(current[experience]["text"]))):
             agents.append("Section Enhancement")
@@ -992,7 +1055,7 @@ class ResumeCoach:
                                 result.answer += "Review the proposed update before applying it."
                             else:
                                 result.answer += "The current wording already covers the evidence I found."
-                        elif concise_experience:
+                        elif concise_experience or refine_draft:
                             result.answer += "I couldn’t shorten this safely with the details intact. Name a bullet you’d like to focus on."
                         else:
                             result.answer += "I could not ground that edit. Confirm the specific claim you want to add or ask for a wording-only change."
