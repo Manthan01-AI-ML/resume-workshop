@@ -54,6 +54,26 @@ def test_session_can_keep_more_than_one_resume(browser):
     assert browser.get(first).status_code == browser.get(second).status_code == 200
 
 
+def test_parallel_first_imports_share_the_session_from_the_upload_page(browser):
+    assert browser.get("/").status_code == 200
+    token = browser.cookies.get(SESSION_COOKIE)
+    assert token
+    files = [resume_file("pdf"), resume_file("docx")]
+
+    def post_resume(extension, data):
+        with TestClient(browser.app, cookies={SESSION_COOKIE: token}, follow_redirects=False) as tab:
+            reply = tab.post("/resumes", files={"file": (f"resume.{extension}", data)})
+            assert reply.status_code == 303
+            return reply.headers["location"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(post_resume, "pdf", files[0])
+        second = pool.submit(post_resume, "docx", files[1])
+        paths = [first.result(timeout=10), second.result(timeout=10)]
+    assert paths[0] != paths[1]
+    assert all(browser.get(path).status_code == 200 for path in paths)
+
+
 @pytest.mark.parametrize("section", ["-1", "80", "words", "1.2", "000000000099"])
 def test_invalid_section_does_not_change_job_or_invalidate_draft(browser, section):
     path = upload(browser)

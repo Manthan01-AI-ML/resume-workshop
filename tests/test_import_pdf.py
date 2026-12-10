@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore, Event, get_ident
+
 import pymupdf
 import pytest
 
@@ -35,6 +38,59 @@ def test_tiled_scan_is_detected():
 
     extracted = parse_resume("tiled.pdf", payload)
     assert [item["title"] for item in extracted] == ["Experience", "Skills"]
+
+
+def test_mixed_sidebar_heading_is_not_hidden_by_a_wide_text_block(monkeypatch):
+    monkeypatch.setattr("parsing.scanned_rows", lambda page: [
+        (49, 76, 94, 86, "Experience"),
+        (330, 110, 390, 123, "Skills"),
+        (330, 216, 400, 229, "Tableau"),
+    ])
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((45, 85), "Experience\nOwned the monthly reporting workstream across each operational division and tracked follow-through.\n"
+                         "Built reports.\nReviewed metrics.\nEdited a task.\nClosed action items.", fontsize=10)
+        page.insert_image(pymupdf.Rect(310, 104, 580, 320), stream=image_of("Skills\nTableau"), keep_proportion=False)
+        sections = parse_resume("mixed-sidebar.pdf", pdf.tobytes())
+
+    assert [section["title"] for section in sections] == ["Experience", "Skills"]
+    assert "Tableau" not in sections[0]["text"]
+    assert sections[1]["text"] == "Tableau"
+
+
+def test_all_pdf_imports_run_on_one_worker_thread(monkeypatch):
+    first_entered = Event()
+    second_entered = Event()
+    release_first = Event()
+    caller_threads = set()
+    parser_threads = set()
+
+    def read_pdf(data, details):
+        parser_threads.add(get_ident())
+        if data == b"first":
+            first_entered.set()
+            assert release_first.wait(5)
+        else:
+            second_entered.set()
+        return "Experience\nBuilt a reporting tool."
+
+    def import_pdf(data):
+        caller_threads.add(get_ident())
+        return parse_resume("resume.pdf", data)
+
+    monkeypatch.setattr("parsing.pdf_text", read_pdf)
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        first = callers.submit(import_pdf, b"first")
+        try:
+            assert first_entered.wait(5)
+            second = callers.submit(import_pdf, b"second")
+            assert not second_entered.wait(.2)
+        finally:
+            release_first.set()
+        assert first.result(timeout=5) == second.result(timeout=5)
+
+    assert len(caller_threads) == 2
+    assert len(parser_threads) == 1 and parser_threads.isdisjoint(caller_threads)
 
 
 @pytest.mark.parametrize("rotation", [90, 180, 270])
@@ -78,15 +134,26 @@ def test_import_refuses_to_silently_drop_an_unreadable_nonblank_page(monkeypatch
             parse_resume("partial.pdf", pdf.tobytes())
 
 
-def test_busy_ocr_returns_retryable_error_without_opening_workspace(browser, monkeypatch):
-    class BusyReader:
-        def acquire(self, timeout):
-            return False
-
-    monkeypatch.setattr("parsing.ocr_lock", BusyReader())
+def test_full_pdf_queue_returns_retryable_error_without_opening_workspace(browser, monkeypatch):
+    slots = BoundedSemaphore(2)
+    assert slots.acquire(blocking=False) and slots.acquire(blocking=False)
+    monkeypatch.setattr("parsing.pdf_slots", slots, raising=False)
     with pymupdf.open() as pdf:
         page = pdf.new_page()
-        page.insert_image(page.rect, stream=image_of("Experience\nBuilt billing APIs with Python."))
-        response = browser.post("/resumes", files={"file": ("scan.pdf", pdf.tobytes())})
+        page.insert_text((40, 50), "Experience\nBuilt billing APIs with Python.")
+        payload = pdf.tobytes()
+    response = browser.post("/resumes", files={"file": ("resume.pdf", payload)})
     assert response.status_code == 503
-    assert "The scan reader is busy" in response.text and "location" not in response.headers
+    assert "The PDF reader is busy" in response.text and "location" not in response.headers
+    slots.release()
+    assert browser.post("/resumes", files={"file": ("resume.pdf", payload)}).status_code == 303
+
+
+def test_rejected_pdfs_do_not_consume_import_capacity(browser):
+    for _ in range(3):
+        reply = browser.post("/resumes", files={"file": ("broken.pdf", b"not a PDF")})
+        assert reply.status_code == 422 and "location" not in reply.headers
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((40, 50), "Experience\nBuilt billing tools with Python.")
+        payload = pdf.tobytes()
+    assert browser.post("/resumes", files={"file": ("resume.pdf", payload)}).status_code == 303

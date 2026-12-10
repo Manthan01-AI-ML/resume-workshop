@@ -6,6 +6,8 @@ The Chrome matrix runs 63 browser scenarios. Tests with exact output assertions 
 
 ## PDF import hardening
 
+- A scanned Skills sidebar can sit inside the overall bounding box of a wide selectable Experience block. The merge now checks for same-text overlap against individual selectable lines, preserving the sidebar heading and its Skills evidence.
+- PDF opening, extraction, OCR rendering and closing run on one dedicated thread per process. Tests verify that two concurrent callers reach the same worker serially, that a full queue gives a retryable 503, and that a parsing failure releases capacity. A browser session established on the upload page can keep two parallel first imports accessible.
 - An independent 18-case browser matrix went from 12 passing cases to 18. It included selectable PDFs, clean and low-quality scans, mixed text and images on the same page, tiled images, sideways scans, outlined text, mixed pages and DOCX. On the mixed fixtures the original selectable email and portfolio text remained verbatim and appeared once.
 - The upload page shows the selected filename and an accessible pending status. Its receipt reports the extracted section names, which pages contributed OCR text, and any blank pages or large images that merit review. Blank separator pages are skipped when the rest of the file is readable. A nonblank unreadable page stops the import with its page number.
 - OCR can misread similar characters or join words. The output remains editable. The size and page limits still apply, and when the local scan reader is busy the upload returns a retryable error.

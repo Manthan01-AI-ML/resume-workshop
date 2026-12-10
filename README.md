@@ -38,7 +38,9 @@ Open [the local workshop](http://127.0.0.1:8794/). The first JD match may downlo
 
 Use **New resume** to test PDF or DOCX upload separately.
 
-Try a scanned PDF to see the import receipt. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and adds readable text from scanned areas. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
+Try a scanned PDF to see the import receipt. It lists the extracted sections, any pages read with OCR, and pages to review. The importer keeps selectable text in a mixed PDF and checks OCR duplicates against individual text lines. Blank separator pages are skipped and reported. If a nonblank page cannot be read at all, the upload explains which page to fix. Review OCR text, especially names and numbers, before using it to match or edit a resume.
+
+Each app process has one PDF reader thread. It handles the full PDF lifecycle and admits one active import plus one waiting import. Further uploads receive a retry message. DOCX uploads proceed independently.
 
 Share the GitHub repository for reviewers to clone and run locally with synthetic resumes. Each workspace belongs to the browser session that imported it. Reloads in that session keep the workspace available while the emulator is running. Earlier workspaces and browsers without the original cookie need a fresh import. Use Firebase CLI import/export to retain emulator data across emulator restarts. A hosted multi-user beta requires accounts, abuse controls, and a retention policy.
 

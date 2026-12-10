@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from io import BytesIO
 from functools import lru_cache
 from pathlib import Path
 import re
-from threading import Lock
+from threading import BoundedSemaphore
 from zipfile import BadZipFile, ZipFile
 
 from docx import Document
@@ -14,7 +16,8 @@ import pymupdf
 MAX_UPLOAD = 4 * 1024 * 1024
 MAX_TEXT = 30_000
 BULLET = re.compile(r"^\s*(?:[•●▪◦‣*–—-]|\d{1,3}[.)])\s+")
-ocr_lock = Lock()
+pdf_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="resume-pdf")
+pdf_slots = BoundedSemaphore(2)
 HEADINGS = {
     "summary", "profile", "objective", "professional summary", "experience",
     "work experience", "professional experience", "employment history",
@@ -65,8 +68,6 @@ def scanned_rows(page):
         raise ScanUnavailable("The scan reader is unavailable. Retry or upload a text-based PDF or DOCX.") from error
 
     scale = min(2.0, 1650 / max(page.rect.width, page.rect.height))
-    if not ocr_lock.acquire(timeout=8):
-        raise ScanUnavailable("The scan reader is busy. Wait a moment and try again.")
     try:
         model = ocr_model()
         best = []
@@ -97,8 +98,23 @@ def scanned_rows(page):
         return best
     except (RuntimeError, OSError, ImportError, ValueError, ImageReadError, Fail, InvalidArgument, RuntimeException) as error:
         raise ScanUnavailable("The scan reader could not finish. Retry or upload a text-based PDF or DOCX.") from error
-    finally:
-        ocr_lock.release()
+
+
+def text_key(text):
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def is_ocr_duplicate(row, native_lines):
+    box = pymupdf.Rect(row[:4])
+    key = text_key(row[4])
+    for native_box, native_key in native_lines:
+        if not key or (box & native_box).get_area() <= box.get_area() * .4:
+            continue
+        if key == native_key or (len(key) >= 5 and key in native_key):
+            return True
+        if min(len(key), len(native_key)) >= 8 and SequenceMatcher(None, key, native_key).ratio() >= .9:
+            return True
+    return False
 
 
 def extract_page(page):
@@ -117,16 +133,19 @@ def extract_page(page):
     if not text:
         return "\n".join(row[4] for row in scanned), "ocr_pages" if scanned else None
 
-    # Keep selectable text where the PDF already supplies it.
-    digital = [(*(pymupdf.Rect(block[:4]) * page.rotation_matrix), block[4]) for block in native]
-    additions = []
-    for row in scanned:
-        box = pymupdf.Rect(row[:4])
-        if not any((box & pymupdf.Rect(block[:4])).get_area() > box.get_area() * .4 for block in digital):
-            additions.append(row)
+    native_lines = []
+    if scanned:
+        flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+        for block in page.get_text("dict", flags=flags)["blocks"]:
+            for line in block.get("lines", ()):
+                key = text_key("".join(span["text"] for span in line["spans"]))
+                if key:
+                    native_lines.append((pymupdf.Rect(line["bbox"]) * page.rotation_matrix, key))
+    additions = [row for row in scanned if not is_ocr_duplicate(row, native_lines)]
     if not additions:
         review_images = image_area >= page.rect.get_area() * .35 and len(text.split()) < 60
         return text, "image_review_pages" if review_images else None
+    digital = [(*(pymupdf.Rect(block[:4]) * page.rotation_matrix), block[4]) for block in native]
     merged = sorted(digital + additions, key=lambda block: (round(block[1] / 8), block[0]))
     return "\n".join(block[4].strip() for block in column_order(merged, page.rect.width)), "ocr_pages"
 
@@ -161,6 +180,16 @@ def pdf_text(data, details):
             return "\n".join(pages)
     except (RuntimeError, pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
         raise ResumeImportError("This PDF could not be read. Try exporting a fresh copy.") from error
+
+
+def read_pdf(data, details):
+    # PyMuPDF calls stay on one thread. Accept one active job and one waiting job.
+    if not pdf_slots.acquire(blocking=False):
+        raise ScanUnavailable("The PDF reader is busy. Wait a moment and try again.")
+    try:
+        return pdf_worker.submit(pdf_text, data, details).result()
+    finally:
+        pdf_slots.release()
 
 
 def word_lines(container):
@@ -207,7 +236,7 @@ def parse_resume(filename, data, *, details=None):
         if details is None:
             details = {}
         details.update(ocr_pages=[], unreadable_pages=[], image_review_pages=[])
-        text = pdf_text(data, details)
+        text = read_pdf(data, details)
     elif extension == ".docx":
         text = docx_text(data)
     else:

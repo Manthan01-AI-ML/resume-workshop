@@ -20,6 +20,7 @@ from storage import apply_proposal, create_resume, job_changes, read, resume_ver
 
 templates = Jinja2Templates(directory=Path(__file__).parent)
 SESSION_COOKIE = "careerflow_session"
+SESSION_TOKEN = re.compile(r"[\w-]{43}", re.ASCII)
 MAX_REQUEST_BODY = MAX_UPLOAD + 64 * 1024
 SAMPLE_RESUME = [
     {"title": "Summary", "text": "Avery Brooks\nBackend engineer with experience building and supporting Python APIs."},
@@ -32,6 +33,16 @@ SAMPLE_JD = "Backend Engineer\n\nRequired Qualifications\n- FastAPI\n- Python\n-
 
 def session_digest(token):
     return sha256(token.encode()).hexdigest()
+
+
+def session_token(request):
+    token = request.cookies.get(SESSION_COOKIE, "")
+    return token if SESSION_TOKEN.fullmatch(token) else None
+
+
+def set_session_cookie(response, request, token):
+    response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https")
 
 
 def workspace_back(path):
@@ -71,8 +82,8 @@ def create_app(db=None, coach=None):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, max_body_size=MAX_REQUEST_BODY)
 
     def workspace(request: Request, resume_id: UUID):
-        token = request.cookies.get(SESSION_COOKIE, "")
-        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
+        token = session_token(request)
+        if not token:
             raise HTTPException(404, "This workspace is unavailable in this browser session.")
         resume = db.collection("resumes").document(resume_id.hex)
         state = read(resume)
@@ -115,16 +126,18 @@ def create_app(db=None, coach=None):
 
     @app.get("/")
     def home(request: Request):
-        return render(request)
+        response = render(request)
+        if not session_token(request):
+            set_session_cookie(response, request, token_urlsafe(32))
+        return response
 
     def open_workspace(request, filename, sections, jd="", import_details=None):
-        token = request.cookies.get(SESSION_COOKIE, "")
-        if not re.fullmatch(r"[\w-]{43}", token, re.ASCII):
-            token = token_urlsafe(32)
+        existing_token = session_token(request)
+        token = existing_token or token_urlsafe(32)
         resume_id = create_resume(db, filename, sections, session_digest(token), jd, import_details)
         response = RedirectResponse(f"/resumes/{resume_id}", status_code=303)
-        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https")
+        if not existing_token:
+            set_session_cookie(response, request, token)
         return response
 
     @app.post("/resumes/sample")
