@@ -2,7 +2,11 @@
 
 Compare a PDF or Word resume with a job description, ask what supports the match, and review suggested edits before saving. The built-in sample takes you through the full workflow without uploading a personal resume.
 
-**Bonus feature · Express Learning.** The match screen pairs specific skill gaps with courses and practice tasks. **This is my strongest revenue idea for Resume Workshop.** An approved affiliate integration could earn a commission on eligible course purchases. [See how it works](#express-learning)
+**Bonus feature · Express Learning**
+
+*A killer feature I built for Careerflow, with love.*
+
+The match screen pairs specific skill gaps with courses and practice tasks. **This is my strongest revenue idea for Resume Workshop.** An approved affiliate integration could earn a commission on eligible course purchases. [See how it works](#express-learning)
 
 ## Run locally
 
