@@ -1144,6 +1144,8 @@ def test_generic_hiring_process_needs_a_company_name():
     "Tailor my resume for this job description",
     "Tailor my resume for this job",
     "Tailor my resume for a data scientist role",
+    "Tailor my resume for the role we discussed",
+    "Tailor my resume for the job description I pasted earlier",
     "Tailor my resume for this role at Example Hospitals",
 ])
 def test_tailoring_for_this_job_description_keeps_the_saved_target(prompt):

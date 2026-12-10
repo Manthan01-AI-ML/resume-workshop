@@ -545,7 +545,8 @@ def match_reply(rows, highlight=False, selection=False, fit=False):
 RESEARCH_VERB = (r"(?:^|[,.;!?]\s*|\b(?:please|and|then|you|to|me|some)\s+)research\b"
                  r"(?!\s+(?:assistant|associate|analyst|engineer|scientist|intern|role|position)\b)")
 ROLE_REFERENCE = re.compile(
-    r"(?:the|this|that|current|saved|a|an|my) (?:.+ )?(?:job(?: description| posting)?|jd|posting|role|position)", re.I,
+    r"(?:the|this|that|current|saved|a|an|my)\s+(?:[\w-]+\s+){0,6}?"
+    r"(?:job(?: description| posting)?|jd|posting|role|position|opening|opportunity)\b", re.I,
 )
 
 
@@ -558,7 +559,7 @@ def target_company(message):
         return ""
     name = match[1]
     role_at = re.split(r"\s+at\s+", name, maxsplit=1, flags=re.I)
-    if len(role_at) == 2 and ROLE_REFERENCE.fullmatch(role_at[0]):
+    if len(role_at) == 2 and ROLE_REFERENCE.match(role_at[0]):
         name = role_at[1]
     return company_reply(name)
 
@@ -567,7 +568,7 @@ def company_reply(message):
     name = re.sub(r"^(?:it['’]s|the company is)\s+", "", message.strip(), flags=re.I).rstrip(".!").strip()
     if re.fullmatch(r"open\s*ai(?:\.com)?", name, re.I):
         return "OpenAI"
-    if ROLE_REFERENCE.fullmatch(name) or re.fullmatch(
+    if ROLE_REFERENCE.match(name) or re.fullmatch(
         r"(?:(?:their|the|this|that) )?(?:hiring process|recruitment process|employer|team|company|job description|jd)", name, re.I,
     ):
         return ""

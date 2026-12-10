@@ -48,7 +48,7 @@ The workshop can import documents, score a match, and handle common edits withou
 
 ## Try the sample
 
-1. The sample shows **67% evidence coverage**. The resume supports FastAPI and Python. Kubernetes is missing, so Express Learning offers a course and a deployment exercise.
+1. Choose **Compare resume** with the prefilled posting. The sample shows **67% evidence coverage**. The resume supports FastAPI and Python. Kubernetes is missing, so Express Learning offers a course and a deployment exercise.
 2. Close the popup and choose **Continue to chat**. Ask **What did I do with FastAPI?** to get the saved contribution and a link to its version. Try **Am I in the running?** with local chat enabled for a short fit assessment.
 3. Ask **Make the first Experience bullet more concise. Start with Reviewed.** Select **Review proposal**, read the source and before/after, and click **Apply edit**.
 4. Reload and open Experience. The same edit is in **Version 2**. The evidence is unchanged, so coverage stays at 67%. **Download** exports the selected version as DOCX or PDF.
